@@ -1,4 +1,4 @@
-import Database from 'better-sqlite3';
+import initSqlJs from 'sql.js';
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
@@ -18,12 +18,23 @@ const SETTINGS_JSON = path.join(DATA_DIR, 'settings.json');
 export const SESSION_COOKIE_NAME = 'subtie_session';
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 
-const db = new Database(DB_PATH);
-db.pragma('journal_mode = WAL');
-db.pragma('foreign_keys = ON');
-db.pragma('busy_timeout = 5000');
+const SQL = await initSqlJs();
+let db;
 
-db.exec(`
+if (fs.existsSync(DB_PATH)) {
+  try {
+    const fileBuffer = fs.readFileSync(DB_PATH);
+    db = new SQL.Database(fileBuffer);
+  } catch (err) {
+    console.warn('[SQLite] Failed to load existing DB file, creating fresh instance:', err.message);
+    db = new SQL.Database();
+  }
+} else {
+  db = new SQL.Database();
+}
+
+db.run('PRAGMA foreign_keys = ON;');
+db.run(`
   CREATE TABLE IF NOT EXISTS users (
     id TEXT PRIMARY KEY,
     email TEXT UNIQUE COLLATE NOCASE,
@@ -62,13 +73,40 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires_at);
 `);
 
+function persistDb() {
+  const data = db.export();
+  const buffer = Buffer.from(data);
+  const tmpPath = `${DB_PATH}.tmp.${process.pid}.${Date.now()}`;
+  fs.writeFileSync(tmpPath, buffer);
+  fs.renameSync(tmpPath, DB_PATH);
+}
+
+function queryAll(sql, params = []) {
+  const stmt = db.prepare(sql);
+  try {
+    stmt.bind(params);
+    const rows = [];
+    while (stmt.step()) {
+      rows.push(stmt.getAsObject());
+    }
+    return rows;
+  } finally {
+    stmt.free();
+  }
+}
+
+function queryOne(sql, params = []) {
+  const rows = queryAll(sql, params);
+  return rows.length > 0 ? rows[0] : null;
+}
+
 function hashToken(rawToken) {
   return crypto.createHash('sha256').update(String(rawToken)).digest('hex');
 }
 
 // One-time idempotent migration from legacy JSON files if SQLite tables are empty
 function migrateJsonIfEmpty() {
-  const userCount = db.prepare('SELECT COUNT(*) as c FROM users').get().c;
+  const userCount = Number(queryOne('SELECT COUNT(*) as c FROM users')?.c || 0);
   if (userCount === 0 && fs.existsSync(USERS_JSON)) {
     try {
       const parsed = JSON.parse(fs.readFileSync(USERS_JSON, 'utf8'));
@@ -81,7 +119,7 @@ function migrateJsonIfEmpty() {
     }
   }
 
-  const projectCount = db.prepare('SELECT COUNT(*) as c FROM projects').get().c;
+  const projectCount = Number(queryOne('SELECT COUNT(*) as c FROM projects')?.c || 0);
   if (projectCount === 0 && fs.existsSync(PROJECTS_JSON)) {
     try {
       const parsed = JSON.parse(fs.readFileSync(PROJECTS_JSON, 'utf8'));
@@ -94,7 +132,7 @@ function migrateJsonIfEmpty() {
     }
   }
 
-  const settingsRow = db.prepare('SELECT value FROM settings WHERE key = ?').get('app');
+  const settingsRow = queryOne('SELECT value FROM settings WHERE key = ?', ['app']);
   if (!settingsRow && fs.existsSync(SETTINGS_JSON)) {
     try {
       const parsed = JSON.parse(fs.readFileSync(SETTINGS_JSON, 'utf8'));
@@ -109,7 +147,7 @@ function migrateJsonIfEmpty() {
 }
 
 export function readUsers() {
-  const rows = db.prepare('SELECT id, data FROM users').all();
+  const rows = queryAll('SELECT id, data FROM users');
   const result = {};
   for (const row of rows) {
     try {
@@ -119,41 +157,49 @@ export function readUsers() {
   return result;
 }
 
-const upsertUserStmt = db.prepare(`
-  INSERT INTO users (id, email, role, data, updated_at)
-  VALUES (@id, @email, @role, @data, @updated_at)
-  ON CONFLICT(id) DO UPDATE SET
-    email = excluded.email,
-    role = excluded.role,
-    data = excluded.data,
-    updated_at = excluded.updated_at
-`);
-
-export const writeUsers = db.transaction((usersMap) => {
+export function writeUsers(usersMap) {
   const now = Date.now();
   const entries = Object.entries(usersMap || {});
   const keepIds = new Set(entries.map(([id]) => id));
 
-  const existingIds = db.prepare('SELECT id FROM users').all().map(r => r.id);
-  const deleteStmt = db.prepare('DELETE FROM users WHERE id = ?');
-  for (const existingId of existingIds) {
-    if (!keepIds.has(existingId)) deleteStmt.run(existingId);
-  }
+  db.run('BEGIN TRANSACTION;');
+  try {
+    const existingRows = queryAll('SELECT id FROM users');
+    for (const row of existingRows) {
+      if (!keepIds.has(row.id)) {
+        db.run('DELETE FROM users WHERE id = ?', [row.id]);
+      }
+    }
 
-  for (const [id, user] of entries) {
-    if (!user || typeof user !== 'object') continue;
-    upsertUserStmt.run({
-      id,
-      email: (user.email || '').trim().toLowerCase() || null,
-      role: user.role || 'Translator',
-      data: JSON.stringify(user),
-      updated_at: now
-    });
+    for (const [id, user] of entries) {
+      if (!user || typeof user !== 'object') continue;
+      db.run(
+        `INSERT INTO users (id, email, role, data, updated_at)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           email = excluded.email,
+           role = excluded.role,
+           data = excluded.data,
+           updated_at = excluded.updated_at`,
+        [
+          id,
+          (user.email || '').trim().toLowerCase() || null,
+          user.role || 'Translator',
+          JSON.stringify(user),
+          now
+        ]
+      );
+    }
+    db.run('COMMIT;');
+  } catch (err) {
+    db.run('ROLLBACK;');
+    throw err;
   }
-});
+  persistDb();
+}
 
 export function readProjects() {
-  const rows = db.prepare('SELECT id, data FROM projects').all();
+  const rows = queryAll('SELECT id, data FROM projects');
   const result = {};
   for (const row of rows) {
     try {
@@ -163,45 +209,53 @@ export function readProjects() {
   return result;
 }
 
-const upsertProjectStmt = db.prepare(`
-  INSERT INTO projects (id, owner_id, auditor_id, folder_name, status, data, updated_at)
-  VALUES (@id, @owner_id, @auditor_id, @folder_name, @status, @data, @updated_at)
-  ON CONFLICT(id) DO UPDATE SET
-    owner_id = excluded.owner_id,
-    auditor_id = excluded.auditor_id,
-    folder_name = excluded.folder_name,
-    status = excluded.status,
-    data = excluded.data,
-    updated_at = excluded.updated_at
-`);
-
-export const writeProjects = db.transaction((projectsMap) => {
+export function writeProjects(projectsMap) {
   const now = Date.now();
   const entries = Object.entries(projectsMap || {});
   const keepIds = new Set(entries.map(([id]) => id));
 
-  const existingIds = db.prepare('SELECT id FROM projects').all().map(r => r.id);
-  const deleteStmt = db.prepare('DELETE FROM projects WHERE id = ?');
-  for (const existingId of existingIds) {
-    if (!keepIds.has(existingId)) deleteStmt.run(existingId);
-  }
+  db.run('BEGIN TRANSACTION;');
+  try {
+    const existingRows = queryAll('SELECT id FROM projects');
+    for (const row of existingRows) {
+      if (!keepIds.has(row.id)) {
+        db.run('DELETE FROM projects WHERE id = ?', [row.id]);
+      }
+    }
 
-  for (const [id, proj] of entries) {
-    if (!proj || typeof proj !== 'object') continue;
-    upsertProjectStmt.run({
-      id,
-      owner_id: proj.ownerId || null,
-      auditor_id: proj.auditorId || null,
-      folder_name: proj.projectName || 'Uncategorized',
-      status: proj.status || null,
-      data: JSON.stringify(proj),
-      updated_at: now
-    });
+    for (const [id, proj] of entries) {
+      if (!proj || typeof proj !== 'object') continue;
+      db.run(
+        `INSERT INTO projects (id, owner_id, auditor_id, folder_name, status, data, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           owner_id = excluded.owner_id,
+           auditor_id = excluded.auditor_id,
+           folder_name = excluded.folder_name,
+           status = excluded.status,
+           data = excluded.data,
+           updated_at = excluded.updated_at`,
+        [
+          id,
+          proj.ownerId || null,
+          proj.auditorId || null,
+          proj.projectName || 'Uncategorized',
+          proj.status || null,
+          JSON.stringify(proj),
+          now
+        ]
+      );
+    }
+    db.run('COMMIT;');
+  } catch (err) {
+    db.run('ROLLBACK;');
+    throw err;
   }
-});
+  persistDb();
+}
 
 export function readSettings() {
-  const row = db.prepare('SELECT value FROM settings WHERE key = ?').get('app');
+  const row = queryOne('SELECT value FROM settings WHERE key = ?', ['app']);
   if (!row) return null;
   try {
     return JSON.parse(row.value);
@@ -211,11 +265,13 @@ export function readSettings() {
 }
 
 export function writeSettings(data) {
-  db.prepare(`
-    INSERT INTO settings (key, value, updated_at)
-    VALUES ('app', ?, ?)
-    ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
-  `).run(JSON.stringify(data || {}), Date.now());
+  db.run(
+    `INSERT INTO settings (key, value, updated_at)
+     VALUES ('app', ?, ?)
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+    [JSON.stringify(data || {}), Date.now()]
+  );
+  persistDb();
 }
 
 // ====================================================
@@ -225,18 +281,22 @@ export function createSession(userId) {
   const rawToken = crypto.randomBytes(32).toString('hex');
   const tokenHash = hashToken(rawToken);
   const now = Date.now();
-  db.prepare('INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)')
-    .run(tokenHash, userId, now + SESSION_TTL_MS, now);
+  db.run(
+    'INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)',
+    [tokenHash, userId, now + SESSION_TTL_MS, now]
+  );
+  persistDb();
   return rawToken;
 }
 
 export function getSessionUserId(rawToken) {
   if (!rawToken || typeof rawToken !== 'string') return null;
   const tokenHash = hashToken(rawToken);
-  const row = db.prepare('SELECT user_id, expires_at FROM sessions WHERE token_hash = ?').get(tokenHash);
+  const row = queryOne('SELECT user_id, expires_at FROM sessions WHERE token_hash = ?', [tokenHash]);
   if (!row) return null;
-  if (Date.now() > row.expires_at) {
-    db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(tokenHash);
+  if (Date.now() > Number(row.expires_at)) {
+    db.run('DELETE FROM sessions WHERE token_hash = ?', [tokenHash]);
+    persistDb();
     return null;
   }
   return row.user_id;
@@ -244,16 +304,22 @@ export function getSessionUserId(rawToken) {
 
 export function deleteSession(rawToken) {
   if (!rawToken || typeof rawToken !== 'string') return;
-  db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(hashToken(rawToken));
+  db.run('DELETE FROM sessions WHERE token_hash = ?', [hashToken(rawToken)]);
+  persistDb();
 }
 
 export function deleteUserSessions(userId) {
   if (!userId) return;
-  db.prepare('DELETE FROM sessions WHERE user_id = ?').run(userId);
+  db.run('DELETE FROM sessions WHERE user_id = ?', [userId]);
+  persistDb();
 }
 
 export function pruneExpiredSessions() {
-  db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(Date.now());
+  const before = Number(queryOne('SELECT COUNT(*) as c FROM sessions WHERE expires_at < ?', [Date.now()])?.c || 0);
+  if (before > 0) {
+    db.run('DELETE FROM sessions WHERE expires_at < ?', [Date.now()]);
+    persistDb();
+  }
 }
 
 export function parseCookie(req, name = SESSION_COOKIE_NAME) {
@@ -298,6 +364,7 @@ export function clearSessionCookie(res) {
 }
 
 migrateJsonIfEmpty();
+persistDb();
 setInterval(pruneExpiredSessions, 60 * 60 * 1000).unref();
 
 export default db;
