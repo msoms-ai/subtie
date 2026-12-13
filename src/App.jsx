@@ -19,7 +19,14 @@ import ActivitiesModal from './components/Activities/ActivitiesModal.jsx';
 import { RefreshCw, CheckCircle2, XCircle, AlertCircle, Loader2, Sparkles, X } from 'lucide-react';
 
 export default function App() {
-  const [view, setView] = useState('landing'); // 'landing', 'projects', 'wizard', 'editor'
+  const [view, setView] = useState(() => {
+    try {
+      const p = (window.location.pathname || '/').replace(/\/+$/, '') || '/';
+      const known = new Set(['/', '/index.html', '/pricing', '/projects', '/wizard', '/editor', '/admin']);
+      if (!known.has(p)) return 'not_found';
+    } catch (e) {}
+    return 'landing';
+  }); // 'landing', 'projects', 'wizard', 'editor', 'pricing', 'admin', 'not_found'
   const [currentProject, setCurrentProject] = useState(null);
 
   // Authenticated user state
@@ -499,7 +506,7 @@ export default function App() {
   return (
     <div
       dir={isAr ? 'rtl' : 'ltr'}
-      className={`min-h-screen flex flex-col font-['Outfit'] transition-colors duration-300 ${
+      className={`min-h-screen w-full overflow-x-hidden flex flex-col font-['Outfit'] transition-colors duration-300 ${
         isLight ? 'theme-light bg-slate-50 text-slate-900' : 'bg-slate-950 text-slate-100'
       }`}
     >
@@ -532,6 +539,26 @@ export default function App() {
 
       {/* Main Content Views */}
       <main className="flex-grow">
+        {view === 'not_found' && (
+          <div className="max-w-xl mx-auto px-6 py-24 text-center space-y-5">
+            <div className="text-7xl font-black bg-gradient-to-r from-purple-400 via-pink-500 to-indigo-400 bg-clip-text text-transparent">404</div>
+            <h2 className="text-2xl sm:text-3xl font-black text-white theme-light:text-slate-950">
+              {isAr ? 'الصفحة غير موجودة' : 'Page Not Found'}
+            </h2>
+            <p className="text-sm text-slate-300 theme-light:text-slate-700 font-bold">
+              {isAr
+                ? 'عذراً، الرابط الذي تحاول الوصول إليه غير متوفر أو تم نقله.'
+                : 'Sorry, the page you are looking for does not exist or has been moved.'}
+            </p>
+            <button
+              type="button"
+              onClick={handleGoHome}
+              className="px-6 py-3 rounded-2xl bg-gradient-to-r from-purple-600 via-pink-600 to-indigo-600 text-white font-black text-sm shadow-lg hover:scale-105 transition wizard-white-text"
+            >
+              {isAr ? 'العودة إلى الصفحة الرئيسية' : 'Back to Home'}
+            </button>
+          </div>
+        )}
         {view === 'pricing' && (
           <Pricing lang={lang} user={user} onRequireAuth={() => setIsAuthOpen(true)} />
         )}

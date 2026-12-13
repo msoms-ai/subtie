@@ -4,27 +4,35 @@ import { X, UserCheck, ShieldCheck, CheckCircle2 } from 'lucide-react';
 export default function AssignAuditorModal({ isOpen, onClose, project, currentUser, onAssignedSuccess, lang = 'en' }) {
   const [users, setUsers] = useState([]);
   const [selectedAuditorId, setSelectedAuditorId] = useState('');
+  const [auditorEmail, setAuditorEmail] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
 
   const isAr = lang === 'ar';
+  const isAdmin = currentUser?.role === 'Admin';
 
   useEffect(() => {
     if (isOpen && currentUser) {
-      fetchAvailableUsers();
+      setError('');
+      setMessage('');
+      setSelectedAuditorId('');
+      setAuditorEmail('');
+      if (isAdmin) {
+        fetchAvailableUsers();
+      }
     }
-  }, [isOpen, currentUser]);
+  }, [isOpen, currentUser, isAdmin]);
 
   const fetchAvailableUsers = async () => {
     setIsLoading(true);
     try {
       const res = await fetch('/api/auth/users', {
+        credentials: 'include',
         headers: { 'x-user-id': currentUser.id }
       });
       const data = await res.json();
       if (res.ok && data.users) {
-        // Filter auditors or all verified users
         setUsers(data.users.filter(u => u.isVerified));
       }
     } catch (err) {
@@ -36,8 +44,12 @@ export default function AssignAuditorModal({ isOpen, onClose, project, currentUs
 
   const handleAssignSubmit = async (e) => {
     e.preventDefault();
-    if (!selectedAuditorId) {
-      setError(isAr ? 'الرجاء اختيار مدقق من القائمة.' : 'Please select an auditor from the list.');
+    const payload = isAdmin && selectedAuditorId
+      ? { auditorId: selectedAuditorId }
+      : { auditorEmail: auditorEmail.trim() };
+
+    if (!payload.auditorId && !payload.auditorEmail) {
+      setError(isAr ? 'الرجاء إدخال بريد الإلكتروني أو اختيار مدقق من القائمة.' : 'Please select a user or enter a collaborator email address.');
       return;
     }
 
@@ -48,20 +60,49 @@ export default function AssignAuditorModal({ isOpen, onClose, project, currentUs
     try {
       const res = await fetch(`/api/project/${project.id}/assign-auditor`, {
         method: 'POST',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
           'x-user-id': currentUser.id
         },
-        body: JSON.stringify({ auditorId: selectedAuditorId })
+        body: JSON.stringify(payload)
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Failed to assign auditor.');
+      if (!res.ok) throw new Error(data.error || 'Failed to assign collaborator.');
 
       setMessage(data.message);
       setTimeout(() => {
         onAssignedSuccess(data.project);
         onClose();
-      }, 1200);
+      }, 1000);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleRemoveCollaborator = async () => {
+    setIsLoading(true);
+    setError('');
+    setMessage('');
+    try {
+      const res = await fetch(`/api/project/${project.id}/assign-auditor`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-user-id': currentUser.id
+        },
+        body: JSON.stringify({ removeAuditor: true })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to remove collaborator.');
+      setMessage(data.message);
+      setTimeout(() => {
+        onAssignedSuccess(data.project);
+        onClose();
+      }, 900);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -112,22 +153,55 @@ export default function AssignAuditorModal({ isOpen, onClose, project, currentUs
         )}
 
         <form onSubmit={handleAssignSubmit} className="space-y-4">
+          {project.auditorName && (
+            <div className="p-3 rounded-2xl bg-purple-950/70 border border-purple-500/40 flex items-center justify-between gap-2 text-xs">
+              <span className="text-purple-200 font-bold truncate">
+                {isAr ? 'المدقق الحالي:' : 'Current Collaborator:'} <strong className="text-white">{project.auditorName}</strong>
+              </span>
+              <button
+                type="button"
+                disabled={isLoading}
+                onClick={handleRemoveCollaborator}
+                className="px-2.5 py-1 rounded-xl bg-rose-900/80 hover:bg-rose-800 text-rose-200 font-black shrink-0 transition"
+              >
+                {isAr ? 'إزالة' : 'Remove'}
+              </button>
+            </div>
+          )}
+
+          {isAdmin && (
+            <div>
+              <label className="block text-xs font-black text-purple-200 theme-light:text-purple-950 mb-1.5">
+                {isAr ? 'اختر مدقق الجودة من القائمة' : 'Select Verified User'}
+              </label>
+              <select
+                value={selectedAuditorId}
+                onChange={(e) => { setSelectedAuditorId(e.target.value); if (e.target.value) setAuditorEmail(''); }}
+                className="w-full py-3 px-3.5 rounded-2xl bg-purple-950/80 theme-light:bg-purple-100 border border-purple-500/40 text-white theme-light:text-purple-950 text-xs font-bold focus:outline-none focus:border-pink-500 cursor-pointer"
+              >
+                <option value="">{isAr ? '-- اختر مستخدماً من القائمة --' : '-- Select User --'}</option>
+                {users.map(u => (
+                  <option key={u.id} value={u.id} className="bg-purple-950 text-white">
+                    {u.firstName} {u.lastName} ({u.role}) - {u.email}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
           <div>
             <label className="block text-xs font-black text-purple-200 theme-light:text-purple-950 mb-1.5">
-              {isAr ? 'اختر مدقق الجودة (Auditor)' : 'Select Certified Auditor'}
+              {isAdmin
+                ? (isAr ? 'أو أدخل البريد الإلكتروني مباشرة' : 'Or invite collaborator by email')
+                : (isAr ? 'البريد الإلكتروني للمدقق أو المتعاون (حساب موثّق في Subtie)' : 'Collaborator / Auditor Email (verified Subtie account)')}
             </label>
-            <select
-              value={selectedAuditorId}
-              onChange={(e) => setSelectedAuditorId(e.target.value)}
-              className="w-full py-3 px-3.5 rounded-2xl bg-purple-950/80 theme-light:bg-purple-100 border border-purple-500/40 text-white theme-light:text-purple-950 text-xs font-bold focus:outline-none focus:border-pink-500 cursor-pointer"
-            >
-              <option value="">{isAr ? '-- اختر مدققاً من القائمة --' : '-- Select Auditor --'}</option>
-              {users.map(u => (
-                <option key={u.id} value={u.id} className="bg-purple-950 text-white">
-                  {u.firstName} {u.lastName} ({u.role}) - {u.email}
-                </option>
-              ))}
-            </select>
+            <input
+              type="email"
+              value={auditorEmail}
+              onChange={(e) => { setAuditorEmail(e.target.value); if (e.target.value) setSelectedAuditorId(''); }}
+              placeholder="collaborator@example.com"
+              className="w-full py-3 px-3.5 rounded-2xl bg-purple-950/80 theme-light:bg-purple-100 border border-purple-500/40 text-white theme-light:text-purple-950 text-xs font-bold focus:outline-none focus:border-pink-500"
+            />
           </div>
 
           <div className="flex justify-end space-x-3 rtl:space-x-reverse pt-2">

@@ -106,7 +106,11 @@ export default function ActivitiesModal({
   const completedTasks = activities.filter(a => a.status === 'ready' || a.status === 'Completed' || a.progress === 100);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/80 backdrop-blur-md animate-fade-in" dir={isAr ? 'rtl' : 'ltr'}>
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/80 backdrop-blur-md animate-fade-in"
+      dir={isAr ? 'rtl' : 'ltr'}
+      onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
+    >
       <div className="relative w-full max-w-3xl max-h-[90vh] flex flex-col rounded-[2rem] bg-slate-950 theme-light:bg-white border-2 border-purple-500/40 theme-light:border-purple-400 shadow-2xl shadow-purple-950/70 overflow-hidden">
         
         {/* Header Bar */}

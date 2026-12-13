@@ -622,6 +622,7 @@ export default function SubtitleWorkspace({ initialProject, onSaveAndClose, onAd
       String(raw || '')
         .replace(/<script[\s\S]*?<\/script>/gi, '')
         .replace(/<style[\s\S]*?<\/style>/gi, '')
+        .replace(/\{[^}]*\}/g, '')
         .replace(/<[^>]*>/g, '')
         .replace(/\r?\n/g, ' ')
         .trim();
@@ -1555,8 +1556,8 @@ export default function SubtitleWorkspace({ initialProject, onSaveAndClose, onAd
                 <label className="block text-purple-200 theme-light:text-purple-950 font-black mb-2">
                   {isAr ? '2. اختر صيغة الملف' : '2. Select Export Format'}
                 </label>
-                <div className="grid grid-cols-3 gap-2.5">
-                  {['srt', 'ass', 'ssa'].map(f => (
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                  {['srt', 'vtt', 'ass', 'ssa'].map(f => (
                     <button
                       key={f}
                       type="button"

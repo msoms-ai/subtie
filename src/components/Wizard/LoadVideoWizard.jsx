@@ -378,16 +378,23 @@ export default function LoadVideoWizard({ user, onCompleteProcess, onCancel, lan
       }
 
       if (!res.ok || !data?.success) {
-        throw new Error(data?.error || `Request failed with status ${res.status}`);
+        const err = new Error(data?.error || `Request failed with status ${res.status}`);
+        err.status = res.status;
+        throw err;
       }
       return data;
     };
 
     try {
+      setErrorMessage(null);
       let data = null;
       try {
         data = await sendIngestRequest('/api/torrent/ingest');
       } catch (proxyErr) {
+        // Never retry 4xx validation/auth errors against port 3001
+        if (proxyErr.status && proxyErr.status >= 400 && proxyErr.status < 500) {
+          throw proxyErr;
+        }
         console.warn('Ingest attempt 1 failed, trying direct backend port 3001...', proxyErr.message);
         const protocol = window.location.protocol || 'http:';
         const hostname = window.location.hostname || 'localhost';
@@ -400,7 +407,7 @@ export default function LoadVideoWizard({ user, onCompleteProcess, onCancel, lan
     } catch (err) {
       console.error('Torrent ingest error:', err);
       setErrorMessage(err.message || 'Failed to start torrent ingestion');
-      setCurrentStep(6);
+      setCurrentStep(3);
     } finally {
       setIsIngestingTorrent(false);
     }
@@ -413,7 +420,11 @@ export default function LoadVideoWizard({ user, onCompleteProcess, onCancel, lan
     }
     if (confirm(isAr ? 'هل أنت متأكد من إلغاء تحميل التورنت؟' : 'Are you sure you want to cancel this torrent download?')) {
       try {
-        await fetch(`/api/torrent/${projectId}/cancel`, { method: 'POST' });
+        await fetch(`/api/torrent/${projectId}/cancel`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: user?.id ? { 'x-user-id': user.id } : {}
+        });
       } catch (e) {
         console.error('Cancel torrent error:', e);
       }
@@ -424,10 +435,15 @@ export default function LoadVideoWizard({ user, onCompleteProcess, onCancel, lan
   // Robust XHR Upload with Real Byte Tracking & Direct Fallback
   const handleUploadClick = () => {
     if (!videoFile) {
-      alert(isAr ? 'الرجاء اختيار ملف فيديو أولاً' : 'Please select a video file first.');
+      setErrorMessage(isAr ? 'الرجاء اختيار ملف فيديو أولاً.' : 'Please select a video file first.');
+      return;
+    }
+    if (videoFile.size === 0) {
+      setErrorMessage(isAr ? 'الملف المرفوع فارغ (0 بايت). يرجى اختيار ملف فيديو صالح.' : 'Uploaded file is empty (0 bytes). Please upload a valid video file.');
       return;
     }
 
+    setErrorMessage(null);
     setCurrentStep(4);
     setIsUploading(true);
     setUploadProgress(5);
@@ -473,7 +489,7 @@ export default function LoadVideoWizard({ user, onCompleteProcess, onCancel, lan
               setUploadCompleted(true);
               setCurrentStep(5);
             }, 300);
-          } else if (!isFallback) {
+          } else if (!isFallback && !(xhr.status >= 400 && xhr.status < 500)) {
             console.warn('Upload attempt 1 returned non-200, trying direct backend port 3001...');
             const protocol = window.location.protocol || 'http:';
             const hostname = window.location.hostname || 'localhost';
@@ -481,7 +497,7 @@ export default function LoadVideoWizard({ user, onCompleteProcess, onCancel, lan
             runUploadXHR(directUrl, true);
           } else {
             setIsUploading(false);
-            alert(data.error || (isAr ? 'فشل رفع الفيديو على السيرفر.' : 'Server upload error.'));
+            setErrorMessage(data.error || (isAr ? 'فشل رفع الفيديو على السيرفر.' : 'Server upload error.'));
             setCurrentStep(3);
           }
         } catch (err) {
@@ -935,6 +951,20 @@ export default function LoadVideoWizard({ user, onCompleteProcess, onCancel, lan
               {isAr ? 'اختر طريقة تزويد الفيديو: رفع مباشر، أو ملف تورنت، أو رابط مغناطيسي Magnet.' : 'Choose how you want to provide your video: direct file upload, .torrent file, or magnet link.'}
             </p>
           </div>
+
+          {errorMessage && (
+            <div role="alert" className="p-3.5 rounded-2xl bg-rose-950/90 border border-rose-500/60 text-rose-200 text-xs sm:text-sm font-bold flex items-start justify-between gap-3">
+              <span>{errorMessage}</span>
+              <button
+                type="button"
+                onClick={() => setErrorMessage(null)}
+                className="text-rose-300 hover:text-white shrink-0 font-black"
+                aria-label="Dismiss error"
+              >
+                ×
+              </button>
+            </div>
+          )}
 
           {/* 3-Tab Source Switcher */}
           <div className="grid grid-cols-3 gap-2 source-switcher-container p-1.5 rounded-2xl shadow-sm">

@@ -3879,11 +3879,11 @@ app.post('/api/activities/:id/cancel', (req, res) => {
   res.json({ success: true, message: 'Activity cancelled successfully' });
 });
 
-// 20. Assign Auditor to Project
+// 20. Assign Collaborator / Auditor to Project (Owner or Admin, by ID or Email)
 app.post('/api/project/:id/assign-auditor', (req, res) => {
   const { id } = req.params;
-  const { auditorId } = req.body;
-  const userId = req.headers['x-user-id'];
+  const { auditorId, auditorEmail, removeAuditor } = req.body;
+  const userId = resolveAuthenticatedUserId(req);
 
   const projects = readProjects();
   const project = projects[id];
@@ -3899,12 +3899,36 @@ app.post('/api/project/:id/assign-auditor', (req, res) => {
   }
 
   if (requester.role !== 'Admin' && project.ownerId !== userId) {
-    return res.status(403).json({ error: 'Forbidden: Only project owner or Admin can assign an auditor.' });
+    return res.status(403).json({ error: 'Forbidden: Only project owner or Admin can manage collaborators.' });
   }
 
-  const auditor = users[auditorId];
-  if (!auditor) {
-    return res.status(404).json({ error: 'Selected auditor account not found.' });
+  if (removeAuditor) {
+    project.auditorId = '';
+    project.auditorName = '';
+    project.auditStatus = 'Pending';
+    project.updatedAt = new Date().toISOString();
+    writeProjects(projects);
+    return res.json({
+      success: true,
+      message: 'Collaborator removed from project.',
+      project
+    });
+  }
+
+  let auditor = null;
+  if (auditorId) {
+    auditor = users[auditorId] || null;
+  } else if (auditorEmail && typeof auditorEmail === 'string') {
+    const cleanEmail = auditorEmail.trim().toLowerCase();
+    auditor = Object.values(users).find(u => u.email && u.email.toLowerCase() === cleanEmail) || null;
+  }
+
+  if (!auditor || !auditor.isVerified) {
+    return res.status(404).json({ error: 'No verified Subtie account found with that email address.' });
+  }
+
+  if (auditor.id === project.ownerId) {
+    return res.status(400).json({ error: 'Project owner already has full access to this project.' });
   }
 
   project.auditorId = auditor.id;
@@ -3916,7 +3940,7 @@ app.post('/api/project/:id/assign-auditor', (req, res) => {
 
   return res.json({
     success: true,
-    message: `Project assigned to Auditor ${project.auditorName}.`,
+    message: `Project shared with ${project.auditorName}.`,
     project
   });
 });
@@ -3950,6 +3974,7 @@ app.get('/api/project/:id/export', (req, res) => {
     String(raw || '')
       .replace(/<script[\s\S]*?<\/script>/gi, '')
       .replace(/<style[\s\S]*?<\/style>/gi, '')
+      .replace(/\{[^}]*\}/g, '')
       .replace(/<[^>]*>/g, '')
       .replace(/\r?\n/g, ' ')
       .trim();
@@ -5090,10 +5115,17 @@ app.get('/api/payments/transactions', (req, res) => {
 const distPath = path.join(__dirname, '../dist');
 if (fs.existsSync(distPath)) {
   app.use(express.static(distPath));
-  // SPA Fallback
+  // Explicit 404 for unknown API endpoints
+  app.use('/api', (req, res) => {
+    res.status(404).json({ error: 'API endpoint not found' });
+  });
+  // SPA Fallback with real 404 HTTP status for unknown client paths
+  const KNOWN_SPA_PATHS = new Set(['/', '/index.html', '/pricing', '/projects', '/wizard', '/editor', '/admin']);
   app.get(/(.*)/, (req, res, next) => {
     if (!req.path.startsWith('/api') && !req.path.startsWith('/uploads')) {
-      res.sendFile(path.join(distPath, 'index.html'));
+      const normalized = req.path.replace(/\/+$/, '') || '/';
+      const statusCode = KNOWN_SPA_PATHS.has(normalized) ? 200 : 404;
+      res.status(statusCode).sendFile(path.join(distPath, 'index.html'));
     } else {
       next();
     }
