@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { X, Mail, Lock, User, AtSign, Key, ShieldCheck, ArrowRight, RefreshCw, CheckCircle2 } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { X, Mail, Lock, User, AtSign, Key, ShieldCheck, RefreshCw, CheckCircle2, Eye, EyeOff } from 'lucide-react';
 import PasswordRulesIndicator from './PasswordRulesIndicator';
 
 export default function AuthModal({ isOpen, onClose, onLoginSuccess, lang = 'en' }) {
@@ -14,12 +14,37 @@ export default function AuthModal({ isOpen, onClose, onLoginSuccess, lang = 'en'
   const [otpCode, setOtpCode] = useState('');
   const [newPassword, setNewPassword] = useState('');
 
+  // Password visibility state
+  const [showPassword, setShowPassword] = useState(false);
+  const [showNewPassword, setShowNewPassword] = useState(false);
+
   // UI state
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
 
   const isAr = lang === 'ar';
+
+  const clearAllSensitiveState = () => {
+    setPassword('');
+    setNewPassword('');
+    setOtpCode('');
+    setShowPassword(false);
+    setShowNewPassword(false);
+    setError('');
+    setMessage('');
+  };
+
+  useEffect(() => {
+    if (!isOpen) {
+      setView('login');
+      setEmail('');
+      setFirstName('');
+      setLastName('');
+      setMsomsUsername('');
+      clearAllSensitiveState();
+    }
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
@@ -30,6 +55,16 @@ export default function AuthModal({ isOpen, onClose, onLoginSuccess, lang = 'en'
 
   const handleSwitchView = (newView) => {
     resetFormState();
+    setShowPassword(false);
+    setShowNewPassword(false);
+    if (newView === 'login' || newView === 'register' || newView === 'forgot') {
+      setOtpCode('');
+      setNewPassword('');
+      setEmail('');
+    }
+    if (newView === 'login' || newView === 'forgot') {
+      setPassword('');
+    }
     setView(newView);
   };
 
@@ -42,6 +77,7 @@ export default function AuthModal({ isOpen, onClose, onLoginSuccess, lang = 'en'
     try {
       const res = await fetch('/api/auth/login', {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email, password })
       });
@@ -50,6 +86,8 @@ export default function AuthModal({ isOpen, onClose, onLoginSuccess, lang = 'en'
       if (!res.ok) {
         if (data.requiresVerification) {
           setEmail(data.email || email);
+          setOtpCode('');
+          setPassword('');
           setView('verify');
           setError(data.error);
         } else {
@@ -59,6 +97,7 @@ export default function AuthModal({ isOpen, onClose, onLoginSuccess, lang = 'en'
         return;
       }
 
+      clearAllSensitiveState();
       onLoginSuccess(data.user);
       onClose();
     } catch (err) {
@@ -95,6 +134,8 @@ export default function AuthModal({ isOpen, onClose, onLoginSuccess, lang = 'en'
         return;
       }
 
+      setPassword('');
+      setOtpCode('');
       setMessage(data.message);
       setView('verify');
     } catch (err) {
@@ -113,6 +154,7 @@ export default function AuthModal({ isOpen, onClose, onLoginSuccess, lang = 'en'
     try {
       const res = await fetch('/api/auth/verify-email', {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email, code: otpCode })
       });
@@ -124,6 +166,7 @@ export default function AuthModal({ isOpen, onClose, onLoginSuccess, lang = 'en'
         return;
       }
 
+      clearAllSensitiveState();
       if (data.user) {
         onLoginSuccess(data.user);
       }
@@ -146,7 +189,10 @@ export default function AuthModal({ isOpen, onClose, onLoginSuccess, lang = 'en'
         body: JSON.stringify({ email })
       });
       const data = await res.json();
-      if (data.devOtp) setDevOtpToast(data.devOtp);
+      if (!res.ok) {
+        setError(data.error || 'Failed to resend verification code.');
+        return;
+      }
       setMessage(data.message || 'Verification code resent.');
     } catch (err) {
       setError(err.message);
@@ -175,7 +221,8 @@ export default function AuthModal({ isOpen, onClose, onLoginSuccess, lang = 'en'
         return;
       }
 
-      if (data.devOtp) setDevOtpToast(data.devOtp);
+      setOtpCode('');
+      setNewPassword('');
       setMessage(data.message);
       setView('reset');
     } catch (err) {
@@ -300,13 +347,22 @@ export default function AuthModal({ isOpen, onClose, onLoginSuccess, lang = 'en'
               <div className="relative">
                 <Lock className="w-4 h-4 text-purple-400 absolute top-3.5 left-3.5 rtl:left-auto rtl:right-3.5 pointer-events-none" />
                 <input
-                  type="password"
+                  type={showPassword ? 'text' : 'password'}
+                  autoComplete="current-password"
                   required
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="••••••••"
-                  className="w-full py-2.5 px-3.5 pl-10 rtl:pl-3.5 rtl:pr-10 rounded-2xl bg-purple-950/80 theme-light:bg-purple-100 border border-purple-500/40 text-white theme-light:text-purple-950 text-xs font-bold focus:outline-none focus:border-pink-500"
+                  className="w-full py-2.5 px-10 rounded-2xl bg-purple-950/80 theme-light:bg-purple-100 border border-purple-500/40 text-white theme-light:text-purple-950 text-xs font-bold focus:outline-none focus:border-pink-500"
                 />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  aria-label={showPassword ? (isAr ? 'إخفاء كلمة المرور' : 'Hide password') : (isAr ? 'إظهار كلمة المرور' : 'Show password')}
+                  className="absolute top-2.5 right-3 rtl:right-auto rtl:left-3 text-purple-300 hover:text-white theme-light:text-purple-700 theme-light:hover:text-purple-950 p-1 rounded-lg transition"
+                >
+                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
               </div>
             </div>
 
@@ -406,13 +462,22 @@ export default function AuthModal({ isOpen, onClose, onLoginSuccess, lang = 'en'
               <div className="relative mb-2">
                 <Lock className="w-4 h-4 text-purple-400 absolute top-3 left-3 rtl:left-auto rtl:right-3 pointer-events-none" />
                 <input
-                  type="password"
+                  type={showPassword ? 'text' : 'password'}
+                  autoComplete="new-password"
                   required
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="••••••••"
-                  className="w-full py-2 px-3 pl-9 rtl:pl-3 rtl:pr-9 rounded-2xl bg-purple-950/80 theme-light:bg-purple-100 border border-purple-500/40 text-white theme-light:text-purple-950 text-xs font-bold focus:outline-none focus:border-pink-500"
+                  className="w-full py-2 px-9 rounded-2xl bg-purple-950/80 theme-light:bg-purple-100 border border-purple-500/40 text-white theme-light:text-purple-950 text-xs font-bold focus:outline-none focus:border-pink-500"
                 />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  aria-label={showPassword ? (isAr ? 'إخفاء كلمة المرور' : 'Hide password') : (isAr ? 'إظهار كلمة المرور' : 'Show password')}
+                  className="absolute top-2 right-2.5 rtl:right-auto rtl:left-2.5 text-purple-300 hover:text-white theme-light:text-purple-700 theme-light:hover:text-purple-950 p-1 rounded-lg transition"
+                >
+                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
               </div>
 
               {/* Password Standards Rules Indicator */}
@@ -451,10 +516,12 @@ export default function AuthModal({ isOpen, onClose, onLoginSuccess, lang = 'en'
                 <Key className="w-4 h-4 text-purple-400 absolute top-3.5 left-3.5 rtl:left-auto rtl:right-3.5 pointer-events-none" />
                 <input
                   type="text"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
                   maxLength={6}
                   required
                   value={otpCode}
-                  onChange={(e) => setOtpCode(e.target.value)}
+                  onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, ''))}
                   placeholder="123456"
                   className="w-full py-3 px-3.5 pl-10 rtl:pl-3.5 rtl:pr-10 rounded-2xl bg-purple-950/80 theme-light:bg-purple-100 border border-purple-500/40 text-white theme-light:text-purple-950 text-center font-black tracking-widest text-lg focus:outline-none focus:border-pink-500"
                 />
@@ -538,10 +605,12 @@ export default function AuthModal({ isOpen, onClose, onLoginSuccess, lang = 'en'
               </label>
               <input
                 type="text"
+                inputMode="numeric"
+                autoComplete="one-time-code"
                 maxLength={6}
                 required
                 value={otpCode}
-                onChange={(e) => setOtpCode(e.target.value)}
+                onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, ''))}
                 placeholder="123456"
                 className="w-full py-2 px-3 rounded-2xl bg-purple-950/80 theme-light:bg-purple-100 border border-purple-500/40 text-white theme-light:text-purple-950 text-center font-black tracking-widest text-lg focus:outline-none focus:border-pink-500"
               />
@@ -551,14 +620,26 @@ export default function AuthModal({ isOpen, onClose, onLoginSuccess, lang = 'en'
               <label className="block text-xs font-black text-purple-200 theme-light:text-purple-950 mb-1">
                 {isAr ? 'كلمة المرور الجديدة' : 'New Password'}
               </label>
-              <input
-                type="password"
-                required
-                value={newPassword}
-                onChange={(e) => setNewPassword(e.target.value)}
-                placeholder="••••••••"
-                className="w-full py-2 px-3 rounded-2xl bg-purple-950/80 theme-light:bg-purple-100 border border-purple-500/40 text-white theme-light:text-purple-950 text-xs font-bold focus:outline-none focus:border-pink-500 mb-2"
-              />
+              <div className="relative mb-2">
+                <Lock className="w-4 h-4 text-purple-400 absolute top-3 left-3 rtl:left-auto rtl:right-3 pointer-events-none" />
+                <input
+                  type={showNewPassword ? 'text' : 'password'}
+                  autoComplete="new-password"
+                  required
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  placeholder="••••••••"
+                  className="w-full py-2 px-9 rounded-2xl bg-purple-950/80 theme-light:bg-purple-100 border border-purple-500/40 text-white theme-light:text-purple-950 text-xs font-bold focus:outline-none focus:border-pink-500"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowNewPassword((prev) => !prev)}
+                  aria-label={showNewPassword ? (isAr ? 'إخفاء كلمة المرور' : 'Hide password') : (isAr ? 'إظهار كلمة المرور' : 'Show password')}
+                  className="absolute top-2 right-2.5 rtl:right-auto rtl:left-2.5 text-purple-300 hover:text-white theme-light:text-purple-700 theme-light:hover:text-purple-950 p-1 rounded-lg transition"
+                >
+                  {showNewPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
 
               <PasswordRulesIndicator password={newPassword} lang={lang} />
             </div>
@@ -570,6 +651,24 @@ export default function AuthModal({ isOpen, onClose, onLoginSuccess, lang = 'en'
             >
               {isLoading ? (isAr ? 'جاري التغيير...' : 'Updating Password...') : (isAr ? 'تعيين كلمة المرور والعودة للدخول' : 'Reset Password Now')}
             </button>
+
+            <div className="flex items-center justify-between pt-2 text-xs font-bold">
+              <button
+                type="button"
+                onClick={() => handleSwitchView('forgot')}
+                className="text-pink-400 hover:text-pink-300 font-black underline flex items-center space-x-1 rtl:space-x-reverse"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>{isAr ? 'طلب رمز جديد' : 'Request New Code'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSwitchView('login')}
+                className="text-slate-300 hover:text-white"
+              >
+                {isAr ? 'العودة لتسجيل الدخول' : 'Back to Login'}
+              </button>
+            </div>
           </form>
         )}
 

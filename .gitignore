@@ -24,6 +24,7 @@ server/logs/*.log
 
 # Subtie V2.1 Runtime Exclusions
 server/data/*.sqlite*
+server/data/*.db*
 server/data/subtitles/*
 server/data/backups/*
 server/data/*.v1_backup

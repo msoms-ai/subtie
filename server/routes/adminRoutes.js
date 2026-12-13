@@ -12,6 +12,7 @@ import geminiPool from '../services/geminiPool.js';
 import cloudStorage from '../services/storage.js';
 import torrentService from '../services/torrentService.js';
 import orphanService from '../services/orphanService.js';
+import { readUsers, writeUsers, readProjects, writeProjects, readSettings as readDbSettings } from '../db.js';
 
 const execAsync = promisify(exec);
 const __filename = fileURLToPath(import.meta.url);
@@ -26,44 +27,9 @@ const SQLITE_FILE = path.join(DATA_DIR, 'subtie.sqlite');
 
 const router = express.Router();
 
-// Helper to read projects safely
-function readProjects() {
-  try {
-    if (fs.existsSync(PROJECTS_FILE)) {
-      return JSON.parse(fs.readFileSync(PROJECTS_FILE, 'utf8'));
-    }
-  } catch (_) {}
-  return {};
-}
-
-function writeProjects(data) {
-  const tmp = `${PROJECTS_FILE}.tmp.${Date.now()}`;
-  fs.writeFileSync(tmp, JSON.stringify(data, null, 2), 'utf8');
-  fs.renameSync(tmp, PROJECTS_FILE);
-}
-
-function readUsers() {
-  try {
-    if (fs.existsSync(USERS_FILE)) {
-      return JSON.parse(fs.readFileSync(USERS_FILE, 'utf8'));
-    }
-  } catch (_) {}
-  return {};
-}
-
-function writeUsers(data) {
-  const tmp = `${USERS_FILE}.tmp.${Date.now()}`;
-  fs.writeFileSync(tmp, JSON.stringify(data, null, 2), 'utf8');
-  fs.renameSync(tmp, USERS_FILE);
-}
-
+// Backed by SQLite (server/db.js)
 function readSettings() {
-  try {
-    if (fs.existsSync(SETTINGS_FILE)) {
-      return JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8'));
-    }
-  } catch (_) {}
-  return {};
+  return readDbSettings() || {};
 }
 
 function writeSettings(data) {

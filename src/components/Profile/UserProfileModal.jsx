@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { X, User, Camera, Mail, Lock, Shield, Calendar, Bell, Globe, Sun, Moon, Check, Key, RefreshCw, CheckCircle2 } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { X, User, Camera, Mail, Lock, Shield, Calendar, Bell, Globe, Sun, Moon, Check, Key, RefreshCw, CheckCircle2, Eye, EyeOff } from 'lucide-react';
 import PasswordRulesIndicator from '../Auth/PasswordRulesIndicator';
 
 export default function UserProfileModal({ isOpen, onClose, user, onUpdateUser, lang = 'en', theme = 'dark', onToggleTheme, onChangeLang }) {
@@ -16,17 +16,40 @@ export default function UserProfileModal({ isOpen, onClose, user, onUpdateUser, 
   // Security state - Password change
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
+  const [showCurrentPassword, setShowCurrentPassword] = useState(false);
+  const [showNewPassword, setShowNewPassword] = useState(false);
 
-  // Security state - Email change
+  // Security state - Email change (requires re-authentication)
   const [newEmail, setNewEmail] = useState('');
+  const [emailChangePassword, setEmailChangePassword] = useState('');
+  const [showEmailChangePassword, setShowEmailChangePassword] = useState(false);
   const [emailOtpCode, setEmailOtpCode] = useState('');
   const [emailStep, setEmailStep] = useState('request'); // 'request' | 'confirm'
-  const [devEmailOtp, setDevEmailOtp] = useState('');
 
   // UI status
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
+
+  // Keep modal synced when switching accounts or reopening
+  useEffect(() => {
+    if (isOpen && user) {
+      setFirstName(user.firstName || '');
+      setLastName(user.lastName || '');
+      setMsomsUsername(user.msomsUsername || '');
+      setSubscriptions(user.subscriptions || { updates: false, newsletter: false, notifications: false });
+      setCurrentPassword('');
+      setNewPassword('');
+      setEmailChangePassword('');
+      setEmailOtpCode('');
+      setEmailStep('request');
+      setShowCurrentPassword(false);
+      setShowNewPassword(false);
+      setShowEmailChangePassword(false);
+      setError('');
+      setMessage('');
+    }
+  }, [isOpen, user?.id]);
 
   const isAr = lang === 'ar';
 
@@ -156,12 +179,13 @@ export default function UserProfileModal({ isOpen, onClose, user, onUpdateUser, 
           'Content-Type': 'application/json',
           'x-user-id': user.id
         },
-        body: JSON.stringify({ newEmail })
+        body: JSON.stringify({ newEmail, currentPassword: emailChangePassword })
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Email change request failed.');
 
-      if (data.devOtp) setDevEmailOtp(data.devOtp);
+      setEmailChangePassword('');
+      setEmailOtpCode('');
       setMessage(data.message);
       setEmailStep('confirm');
     } catch (err) {
@@ -195,7 +219,7 @@ export default function UserProfileModal({ isOpen, onClose, user, onUpdateUser, 
       setEmailStep('request');
       setNewEmail('');
       setEmailOtpCode('');
-      setDevEmailOtp('');
+      setEmailChangePassword('');
     } catch (err) {
       setError(err.message);
     } finally {
@@ -415,26 +439,48 @@ export default function UserProfileModal({ isOpen, onClose, user, onUpdateUser, 
                 <label className="block text-xs font-black text-purple-200 theme-light:text-purple-950 mb-1">
                   {isAr ? 'كلمة المرور الحالية' : 'Current Password'}
                 </label>
-                <input
-                  type="password"
-                  required
-                  value={currentPassword}
-                  onChange={(e) => setCurrentPassword(e.target.value)}
-                  className="w-full py-2 px-3 rounded-2xl bg-purple-950/80 theme-light:bg-purple-100 border border-purple-500/40 text-white theme-light:text-purple-950 text-xs font-bold focus:outline-none focus:border-pink-500"
-                />
+                <div className="relative">
+                  <input
+                    type={showCurrentPassword ? 'text' : 'password'}
+                    autoComplete="current-password"
+                    required
+                    value={currentPassword}
+                    onChange={(e) => setCurrentPassword(e.target.value)}
+                    className="w-full py-2 px-3 pr-10 rtl:pr-3 rtl:pl-10 rounded-2xl bg-purple-950/80 theme-light:bg-purple-100 border border-purple-500/40 text-white theme-light:text-purple-950 text-xs font-bold focus:outline-none focus:border-pink-500"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowCurrentPassword((prev) => !prev)}
+                    aria-label={showCurrentPassword ? (isAr ? 'إخفاء كلمة المرور' : 'Hide password') : (isAr ? 'إظهار كلمة المرور' : 'Show password')}
+                    className="absolute top-1.5 right-2.5 rtl:right-auto rtl:left-2.5 text-purple-300 hover:text-white theme-light:text-purple-700 theme-light:hover:text-purple-950 p-1 rounded-lg transition"
+                  >
+                    {showCurrentPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
               </div>
 
               <div>
                 <label className="block text-xs font-black text-purple-200 theme-light:text-purple-950 mb-1">
                   {isAr ? 'كلمة المرور الجديدة' : 'New Password'}
                 </label>
-                <input
-                  type="password"
-                  required
-                  value={newPassword}
-                  onChange={(e) => setNewPassword(e.target.value)}
-                  className="w-full py-2 px-3 rounded-2xl bg-purple-950/80 theme-light:bg-purple-100 border border-purple-500/40 text-white theme-light:text-purple-950 text-xs font-bold focus:outline-none focus:border-pink-500 mb-2"
-                />
+                <div className="relative mb-2">
+                  <input
+                    type={showNewPassword ? 'text' : 'password'}
+                    autoComplete="new-password"
+                    required
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    className="w-full py-2 px-3 pr-10 rtl:pr-3 rtl:pl-10 rounded-2xl bg-purple-950/80 theme-light:bg-purple-100 border border-purple-500/40 text-white theme-light:text-purple-950 text-xs font-bold focus:outline-none focus:border-pink-500"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowNewPassword((prev) => !prev)}
+                    aria-label={showNewPassword ? (isAr ? 'إخفاء كلمة المرور' : 'Hide password') : (isAr ? 'إظهار كلمة المرور' : 'Show password')}
+                    className="absolute top-1.5 right-2.5 rtl:right-auto rtl:left-2.5 text-purple-300 hover:text-white theme-light:text-purple-700 theme-light:hover:text-purple-950 p-1 rounded-lg transition"
+                  >
+                    {showNewPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
 
                 <PasswordRulesIndicator password={newPassword} lang={lang} />
               </div>
@@ -456,12 +502,6 @@ export default function UserProfileModal({ isOpen, onClose, user, onUpdateUser, 
                 {isAr ? '2. تغيير البريد الإلكتروني (يتطلب رمز OTP)' : '2. Change Email Address (Requires OTP)'}
               </h4>
 
-              {devEmailOtp && (
-                <div className="p-2.5 rounded-xl bg-cyan-950 border border-cyan-400 text-cyan-200 text-xs font-black flex items-center justify-between">
-                  <span>{isAr ? 'رمز OTP الخاص بالبريد الجديد:' : 'Dev Email Change OTP:'} <strong className="text-white text-sm tracking-widest">{devEmailOtp}</strong></span>
-                </div>
-              )}
-
               {emailStep === 'request' ? (
                 <form onSubmit={handleRequestEmailChange} className="space-y-3">
                   <div>
@@ -476,6 +516,29 @@ export default function UserProfileModal({ isOpen, onClose, user, onUpdateUser, 
                       placeholder="new@example.com"
                       className="w-full py-2 px-3 rounded-2xl bg-purple-950/80 theme-light:bg-purple-100 border border-purple-500/40 text-white theme-light:text-purple-950 text-xs font-bold focus:outline-none focus:border-pink-500"
                     />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-black text-purple-200 theme-light:text-purple-950 mb-1">
+                      {isAr ? 'كلمة المرور الحالية (للتأكيد)' : 'Current Password (to confirm)'}
+                    </label>
+                    <div className="relative">
+                      <input
+                        type={showEmailChangePassword ? 'text' : 'password'}
+                        autoComplete="current-password"
+                        required
+                        value={emailChangePassword}
+                        onChange={(e) => setEmailChangePassword(e.target.value)}
+                        className="w-full py-2 px-3 pr-10 rtl:pr-3 rtl:pl-10 rounded-2xl bg-purple-950/80 theme-light:bg-purple-100 border border-purple-500/40 text-white theme-light:text-purple-950 text-xs font-bold focus:outline-none focus:border-pink-500"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowEmailChangePassword((prev) => !prev)}
+                        aria-label={showEmailChangePassword ? (isAr ? 'إخفاء كلمة المرور' : 'Hide password') : (isAr ? 'إظهار كلمة المرور' : 'Show password')}
+                        className="absolute top-1.5 right-2.5 rtl:right-auto rtl:left-2.5 text-purple-300 hover:text-white theme-light:text-purple-700 theme-light:hover:text-purple-950 p-1 rounded-lg transition"
+                      >
+                        {showEmailChangePassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    </div>
                   </div>
                   <div className="flex justify-end">
                     <button
@@ -495,18 +558,20 @@ export default function UserProfileModal({ isOpen, onClose, user, onUpdateUser, 
                     </label>
                     <input
                       type="text"
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
                       maxLength={6}
                       required
                       value={emailOtpCode}
-                      onChange={(e) => setEmailOtpCode(e.target.value)}
+                      onChange={(e) => setEmailOtpCode(e.target.value.replace(/\D/g, ''))}
                       placeholder="123456"
-                      className="w-full py-2 px-3 rounded-2xl bg-purple-950/80 theme-light:bg-purple-100 border border-purple-500/40 text-white text-center font-black tracking-widest text-base focus:outline-none focus:border-pink-500"
+                      className="w-full py-2 px-3 rounded-2xl bg-purple-950/80 theme-light:bg-purple-100 border border-purple-500/40 text-white theme-light:text-purple-950 text-center font-black tracking-widest text-base focus:outline-none focus:border-pink-500"
                     />
                   </div>
                   <div className="flex justify-end space-x-2 rtl:space-x-reverse">
                     <button
                       type="button"
-                      onClick={() => setEmailStep('request')}
+                      onClick={() => { setEmailStep('request'); setEmailOtpCode(''); setEmailChangePassword(''); }}
                       className="px-4 py-2 rounded-2xl bg-slate-900 text-slate-300 text-xs font-bold"
                     >
                       {isAr ? 'إلغاء' : 'Cancel'}

@@ -334,7 +334,7 @@ export async function createPaymentIntent({ userId, packageId, customMinutes, or
   const isTestMode = getZiinaTestMode();
 
   // Base domain for customer redirect callbacks
-  const siteUrl = (origin || process.env.APP_URL || 'http://localhost:5173').replace(/\/$/, '');
+  const siteUrl = (origin || process.env.APP_URL || 'https://subtie.msoms.ai').replace(/\/$/, '');
   const successUrl = `${siteUrl}/?payment_status=success&payment_intent_id={PAYMENT_INTENT_ID}`;
   const cancelUrl = `${siteUrl}/?payment_status=cancel&payment_intent_id={PAYMENT_INTENT_ID}`;
 

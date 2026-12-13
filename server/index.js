@@ -23,8 +23,23 @@ import { GoogleGenAI } from '@google/genai';
 import ffmpeg from 'fluent-ffmpeg';
 import ffmpegInstaller from '@ffmpeg-installer/ffmpeg';
 import bcrypt from 'bcryptjs';
+import crypto from 'crypto';
+import {
+  readUsers,
+  writeUsers,
+  readProjects,
+  writeProjects,
+  readSettings as readDbSettings,
+  writeSettings as writeDbSettings,
+  createSession,
+  getSessionUserId,
+  deleteSession,
+  deleteUserSessions,
+  parseCookie,
+  setSessionCookie,
+  clearSessionCookie
+} from './db.js';
 import adminRouter from './routes/adminRoutes.js';
-import nodemailer from 'nodemailer';
 import { detectCharactersFromSubtitles, replaceCharacterNamesInSubtitles } from './services/characterService.js';
 import { torrentService } from './services/torrentService.js';
 import { detectVisualSignsFromVideo } from './services/visionOcrService.js';
@@ -86,9 +101,18 @@ if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
 // Serve static uploaded videos, audio files, and user avatars
 app.use('/uploads', express.static(UPLOADS_DIR));
 
+function resolveAuthenticatedUserId(req) {
+  const cookieToken = parseCookie(req);
+  if (cookieToken) {
+    const sessionUserId = getSessionUserId(cookieToken);
+    if (sessionUserId) return sessionUserId;
+  }
+  return req.headers['x-user-id'] || req.query?.userId || null;
+}
+
 // Dedicated Admin API Router (Protected by strict Admin RBAC guard)
 app.use('/api/admin', (req, res, next) => {
-  const userId = req.headers['x-user-id'] || req.query.userId;
+  const userId = resolveAuthenticatedUserId(req);
   if (!userId) return res.status(401).json({ error: 'Authentication required' });
   const users = readUsers();
   const user = users[userId];
@@ -137,8 +161,87 @@ if (fs.existsSync(envPath)) {
 // Resend Email Dispatch Engine (Domain: msoms.ai)
 // ----------------------------------------------------
 const RESEND_API_KEY = process.env.RESEND_API_KEY || '';
+const OTP_EXPIRY_MS = 15 * 60 * 1000;
+const MAX_OTP_ATTEMPTS = 5;
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+// Sliding-window in-memory rate limiter for auth & recovery endpoints
+const rateLimitStore = new Map();
+function createRateLimiter({ windowMs, max, message = 'Too many requests. Please try again later.' }) {
+  return (req, res, next) => {
+    const key = `${req.path}:${req.ip || req.socket?.remoteAddress || 'unknown'}:${String(req.body?.email || '').trim().toLowerCase()}`;
+    const now = Date.now();
+    const hits = (rateLimitStore.get(key) || []).filter(ts => now - ts < windowMs);
+    if (hits.length >= max) {
+      return res.status(429).json({ error: message });
+    }
+    hits.push(now);
+    rateLimitStore.set(key, hits);
+    next();
+  };
+}
+setInterval(() => {
+  const now = Date.now();
+  for (const [k, hits] of rateLimitStore.entries()) {
+    const fresh = hits.filter(ts => now - ts < 60 * 60 * 1000);
+    if (fresh.length === 0) rateLimitStore.delete(k);
+    else rateLimitStore.set(k, fresh);
+  }
+}, 10 * 60 * 1000).unref();
+
+const authLoginLimiter = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 15, message: 'Too many login attempts. Please try again in 15 minutes.' });
+const authOtpLimiter = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 10, message: 'Too many OTP requests or attempts. Please try again later.' });
+const authRegisterLimiter = createRateLimiter({ windowMs: 60 * 60 * 1000, max: 10, message: 'Too many registration attempts. Please try again later.' });
+
+function generateOtpCode() {
+  return crypto.randomInt(100000, 1000000).toString();
+}
+
+function safeOtpEqual(expected, received) {
+  if (typeof expected !== 'string' || typeof received !== 'string') return false;
+  const a = Buffer.from(expected.trim(), 'utf8');
+  const b = Buffer.from(received.trim(), 'utf8');
+  if (a.length === 0 || a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+function isValidEmail(email) {
+  return typeof email === 'string' && EMAIL_REGEX.test(email.trim());
+}
+
+function escapeHtml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function sanitizeUser(user) {
+  if (!user) return null;
+  const {
+    passwordHash,
+    verificationCode,
+    verificationExpiry,
+    verificationAttempts,
+    passwordResetCode,
+    passwordResetExpiry,
+    passwordResetAttempts,
+    newEmailOtp,
+    newEmailOtpExpiry,
+    newEmailOtpAttempts,
+    newEmailPending,
+    ...safeUser
+  } = user;
+  return safeUser;
+}
 
 async function sendMailNotification(toEmail, subject, htmlContent, customFrom = null) {
+  if (!RESEND_API_KEY) {
+    console.error('[Resend Email Error] RESEND_API_KEY is not configured.');
+    return { success: false, error: 'Email delivery service is not configured.' };
+  }
   const fromAddress = customFrom || 'Subtie Platform <noreply@subtie.msoms.ai>';
   try {
     const res = await fetch('https://api.resend.com/emails', {
@@ -157,19 +260,18 @@ async function sendMailNotification(toEmail, subject, htmlContent, customFrom = 
 
     const data = await res.json();
     if (!res.ok) {
-      console.warn(`[Resend Email Error] API returned status ${res.status}:`, data);
+      console.warn(`[Resend Email Error] API returned status ${res.status}`);
       // Fallback with primary verified domain address if custom sub-address fails
       if (fromAddress !== 'Subtie Platform <ai@msoms.ai>') {
         return sendMailNotification(toEmail, subject, htmlContent, 'Subtie Platform <ai@msoms.ai>');
       }
-      return { success: false, error: data.message || 'Resend email error' };
+      return { success: false, error: data.message || 'Email delivery failed.' };
     }
 
-    console.log(`[Resend Email Sent] ID: ${data.id} to ${toEmail}`);
     return { success: true, messageId: data.id };
   } catch (err) {
-    console.error(`[Resend Email Exception] Failed to send email to ${toEmail}:`, err.message);
-    return { success: false, error: err.message };
+    console.error(`[Resend Email Exception] Failed to send email:`, err.message);
+    return { success: false, error: 'Email delivery failed.' };
   }
 }
 
@@ -238,23 +340,6 @@ function validatePasswordRules(password) {
 // ----------------------------------------------------
 // User Store Data Helpers
 // ----------------------------------------------------
-function readUsers() {
-  try {
-    if (!fs.existsSync(USERS_FILE)) {
-      fs.writeFileSync(USERS_FILE, '{}', 'utf8');
-      return {};
-    }
-    const raw = fs.readFileSync(USERS_FILE, 'utf8');
-    return JSON.parse(raw);
-  } catch (err) {
-    return {};
-  }
-}
-
-function writeUsers(data) {
-  fs.writeFileSync(USERS_FILE, JSON.stringify(data, null, 2), 'utf8');
-}
-
 function findUserByEmail(email) {
   if (!email) return null;
   const users = readUsers();
@@ -321,9 +406,7 @@ const DEFAULT_SETTINGS = {
 
 function readSettings() {
   try {
-    if (!fs.existsSync(SETTINGS_FILE)) return { ...DEFAULT_SETTINGS };
-    const raw = fs.readFileSync(SETTINGS_FILE, 'utf8');
-    const parsed = JSON.parse(raw);
+    const parsed = readDbSettings() || {};
     return {
       ...DEFAULT_SETTINGS,
       ...parsed,
@@ -337,7 +420,7 @@ function readSettings() {
   }
 }
 function writeSettings(data) {
-  fs.writeFileSync(SETTINGS_FILE, JSON.stringify(data, null, 2), 'utf8');
+  writeDbSettings(data);
 }
 
 // Proactive Admin Email Alert for Model Deprecations or Engine Errors
@@ -374,19 +457,6 @@ async function notifyAdminModelDeprecation(failedModel, fallbackModel, errorMsg)
   } catch (err) {
     console.error('[Model Deprecation Alert Error]', err.message);
   }
-}
-
-function readProjects() {
-  try {
-    const raw = fs.readFileSync(PROJECTS_FILE, 'utf8');
-    return JSON.parse(raw);
-  } catch (err) {
-    return {};
-  }
-}
-
-function writeProjects(data) {
-  fs.writeFileSync(PROJECTS_FILE, JSON.stringify(data, null, 2), 'utf8');
 }
 
 function findProjectDirectories(userId, projectName, projectId, explicitVideoUrl = null) {
@@ -628,12 +698,16 @@ const torrentUpload = multer({
 // ====================================================
 
 // 1. User Registration
-app.post('/api/auth/register', async (req, res) => {
+app.post('/api/auth/register', authRegisterLimiter, async (req, res) => {
   try {
     const { email, password, firstName, lastName, msomsUsername, lang = 'ar' } = req.body;
 
-    if (!email || !password || !firstName) {
+    if (!email || !password || !firstName || typeof firstName !== 'string' || !firstName.trim()) {
       return res.status(400).json({ error: 'Email, password, and first name are required.' });
+    }
+
+    if (!isValidEmail(email)) {
+      return res.status(400).json({ error: 'Please provide a valid email address.' });
     }
 
     // Validate password rules
@@ -644,40 +718,45 @@ app.post('/api/auth/register', async (req, res) => {
       });
     }
 
-    const existing = findUserByEmail(email);
+    const cleanEmail = email.trim().toLowerCase();
+    const existing = findUserByEmail(cleanEmail);
     if (existing) {
       return res.status(400).json({ error: 'An account with this email address already exists.' });
     }
 
     const users = readUsers();
-    const userId = 'usr_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7);
+    const userId = 'usr_' + Date.now() + '_' + crypto.randomBytes(4).toString('hex');
     const salt = bcrypt.genSaltSync(10);
     const passwordHash = bcrypt.hashSync(password, salt);
     
-    // Generate 6-digit OTP code for email verification
-    const verificationCode = Math.floor(100000 + Math.random() * 900000).toString();
+    // Generate cryptographically secure 6-digit OTP code for email verification
+    const verificationCode = generateOtpCode();
     const selectedLang = lang === 'en' ? 'en' : 'ar';
 
     const newUser = {
       id: userId,
-      email: email.trim().toLowerCase(),
+      email: cleanEmail,
       passwordHash,
       firstName: firstName.trim(),
-      lastName: (lastName || '').trim(),
-      msomsUsername: (msomsUsername || '').trim(),
+      lastName: typeof lastName === 'string' ? lastName.trim() : '',
+      msomsUsername: typeof msomsUsername === 'string' ? msomsUsername.trim() : '',
       role: 'Translator', // Default role
       isVerified: false,
       verificationCode,
+      verificationExpiry: Date.now() + OTP_EXPIRY_MS,
+      verificationAttempts: 0,
       avatarUrl: '',
       minuteBalance: 35, // 35 minutes free tier for new users
       hasPurchased: false, // Tracks if user ever made a top-up
       createdAt: new Date().toISOString(),
-      subscriptions: { updates: true, newsletter: true, notifications: true },
+      subscriptions: { updates: false, newsletter: false, notifications: false },
       preferences: { defaultLanguage: selectedLang, defaultTheme: 'dark' }
     };
 
     users[userId] = newUser;
     writeUsers(users);
+
+    const safeFirstName = escapeHtml(newUser.firstName);
 
     // Build Bilingual OTP Verification Email Template
     const isArMail = selectedLang === 'ar';
@@ -692,14 +771,14 @@ app.post('/api/auth/register', async (req, res) => {
           <p style="color: #f472b6; font-size: 13px; margin-top: 4px; font-weight: bold;">منصة ترجمة الأنمي بالذكاء الاصطناعي — إمـسـومـس</p>
         </div>
 
-        <p style="font-size: 15px; font-weight: bold; color: #e2e8f0;">مرحباً ${newUser.firstName}،</p>
-        <p style="font-size: 14px; color: #cbd5e1; leading-height: 1.6;">نشكرك على الانضمام إلى منصة سابتاي لترجمة الأنمي. رمز تفعيل حسابك المكون من 6 أرقام هو:</p>
+        <p style="font-size: 15px; font-weight: bold; color: #e2e8f0;">مرحباً ${safeFirstName}،</p>
+        <p style="font-size: 14px; color: #cbd5e1; line-height: 1.6;">نشكرك على الانضمام إلى منصة سابتاي لترجمة الأنمي. رمز تفعيل حسابك المكون من 6 أرقام هو:</p>
 
         <div style="background: linear-gradient(135deg, #1e1b4b 0%, #311042 100%); border: 2px dashed #c084fc; padding: 20px; text-align: center; border-radius: 16px; margin: 24px 0;">
           <span style="font-size: 36px; font-weight: 900; letter-spacing: 8px; color: #38bdf8; font-family: monospace;">${verificationCode}</span>
         </div>
 
-        <p style="font-size: 13px; color: #94a3b8; text-align: center;">يرجى إدخال هذا الرمز في المنصة لإكمال تفعيل الحساب والبدء في إنشاء مشاريع الترجمة.</p>
+        <p style="font-size: 13px; color: #94a3b8; text-align: center;">يرجى إدخال هذا الرمز في المنصة لإكمال تفعيل الحساب. صالح لمدة 15 دقيقة.</p>
         <hr style="border: 0; border-top: 1px solid #334155; margin: 24px 0;" />
         <p style="font-size: 11px; color: #64748b; text-align: center;">شبكة إمـسـومـس أنمي | Subtie Platform powered by msoms.ai</p>
       </div>
@@ -710,14 +789,14 @@ app.post('/api/auth/register', async (req, res) => {
           <p style="color: #f472b6; font-size: 13px; margin-top: 4px; font-weight: bold;">AI-Powered Anime Subtitles by msoms.ai</p>
         </div>
 
-        <p style="font-size: 15px; font-weight: bold; color: #e2e8f0;">Hello ${newUser.firstName},</p>
-        <p style="font-size: 14px; color: #cbd5e1; leading-height: 1.6;">Thank you for registering on Subtie. Your 6-digit email verification OTP code is:</p>
+        <p style="font-size: 15px; font-weight: bold; color: #e2e8f0;">Hello ${safeFirstName},</p>
+        <p style="font-size: 14px; color: #cbd5e1; line-height: 1.6;">Thank you for registering on Subtie. Your 6-digit email verification OTP code is:</p>
 
         <div style="background: linear-gradient(135deg, #1e1b4b 0%, #311042 100%); border: 2px dashed #c084fc; padding: 20px; text-align: center; border-radius: 16px; margin: 24px 0;">
           <span style="font-size: 36px; font-weight: 900; letter-spacing: 8px; color: #38bdf8; font-family: monospace;">${verificationCode}</span>
         </div>
 
-        <p style="font-size: 13px; color: #94a3b8; text-align: center;">Enter this code in Subtie to verify your email address and activate your account.</p>
+        <p style="font-size: 13px; color: #94a3b8; text-align: center;">Enter this code in Subtie to verify your email address. This code expires in 15 minutes.</p>
         <hr style="border: 0; border-top: 1px solid #334155; margin: 24px 0;" />
         <p style="font-size: 11px; color: #64748b; text-align: center;">MSOMS Anime Subtitle Hub | Subtie Platform powered by msoms.ai</p>
       </div>
@@ -725,48 +804,87 @@ app.post('/api/auth/register', async (req, res) => {
 
     // Send Verification Email via Resend
     const mailResult = await sendMailNotification(newUser.email, emailSubject, emailHtml);
-    console.log('[Register Mail Dispatch Result]', mailResult);
+    if (!mailResult.success) {
+      const rollbackUsers = readUsers();
+      delete rollbackUsers[userId];
+      writeUsers(rollbackUsers);
+      return res.status(502).json({
+        error: isArMail
+          ? 'تعذر إرسال رمز التفعيل إلى بريدك الإلكتروني. يرجى المحاولة مرة أخرى لاحقاً.'
+          : 'Failed to send verification email. Please try again later.'
+      });
+    }
 
     return res.json({
       success: true,
       message: isArMail
-        ? 'تم إنشاء الحساب بنجاح! تم إرسال رمز التفعيل OTP إلى بريدك الإلكتروني.'
-        : 'Registration successful! Verification code sent to your email address.',
-      email: newUser.email
+        ? 'تم إنشاء الحساب بنجاح! تم إرسال رمز التفعيل OTP إلى بريدك الإلكتروني. صالح لمدة 15 دقيقة.'
+        : 'Registration successful! Verification code sent to your email address (valid for 15 minutes).',
+      email: newUser.email,
+      expiresInMinutes: 15
     });
   } catch (err) {
-    console.error('[Auth Register Error]', err);
-    return res.status(500).json({ error: 'Failed to process registration: ' + err.message });
+    console.error('[Auth Register Error]', err.message);
+    return res.status(500).json({ error: 'Failed to process registration. Please try again later.' });
   }
 });
 
 // 2. Verify Email OTP Code
-app.post('/api/auth/verify-email', async (req, res) => {
+app.post('/api/auth/verify-email', authOtpLimiter, async (req, res) => {
   const { email, code } = req.body;
 
-  if (!email || !code) {
+  if (!email || !code || typeof email !== 'string' || typeof code !== 'string') {
     return res.status(400).json({ error: 'Email and verification code are required.' });
   }
 
   const user = findUserByEmail(email);
   if (!user) {
-    return res.status(404).json({ error: 'User account not found.' });
+    return res.status(400).json({ error: 'Invalid verification code or email address.' });
   }
 
   if (user.isVerified) {
-    return res.json({ success: true, message: 'Account is already verified.', user });
+    return res.json({ success: true, message: 'Account is already verified.', user: sanitizeUser(user) });
   }
 
-  if (String(user.verificationCode).trim() !== String(code).trim()) {
+  if (!user.verificationCode) {
+    return res.status(400).json({ error: 'No active verification code found. Please request a new code.' });
+  }
+
+  if (user.verificationExpiry && Date.now() > user.verificationExpiry) {
+    const users = readUsers();
+    delete users[user.id].verificationCode;
+    delete users[user.id].verificationExpiry;
+    delete users[user.id].verificationAttempts;
+    writeUsers(users);
+    return res.status(400).json({ error: 'Verification code has expired. Please request a new code.' });
+  }
+
+  if (!safeOtpEqual(user.verificationCode, code)) {
+    const users = readUsers();
+    const attempts = (users[user.id].verificationAttempts || 0) + 1;
+    if (attempts >= MAX_OTP_ATTEMPTS) {
+      delete users[user.id].verificationCode;
+      delete users[user.id].verificationExpiry;
+      delete users[user.id].verificationAttempts;
+      writeUsers(users);
+      return res.status(429).json({ error: 'Too many invalid attempts. Please request a new verification code.' });
+    }
+    users[user.id].verificationAttempts = attempts;
+    writeUsers(users);
     return res.status(400).json({ error: 'Invalid verification code. Please check your email and try again.' });
   }
 
   const users = readUsers();
   users[user.id].isVerified = true;
   delete users[user.id].verificationCode;
+  delete users[user.id].verificationExpiry;
+  delete users[user.id].verificationAttempts;
   writeUsers(users);
 
-  const { passwordHash, verificationCode, ...safeUser } = users[user.id];
+  const safeUser = sanitizeUser(users[user.id]);
+  const safeFirstName = escapeHtml(safeUser.firstName);
+  const sessionToken = createSession(safeUser.id);
+  setSessionCookie(res, sessionToken);
 
   // Send Post-Verification Welcome & Platform Guide Email
   const userLang = safeUser.preferences?.defaultLanguage || 'ar';
@@ -784,7 +902,7 @@ app.post('/api/auth/verify-email', async (req, res) => {
         <p style="color: #f472b6; font-size: 14px; margin-top: 6px; font-weight: bold;">Subtie AI Fansub Platform | msoms.ai</p>
       </div>
 
-      <p style="font-size: 16px; font-weight: bold; color: #38bdf8;">مرحباً بك يا ${safeUser.firstName} في عائلة سابتاي! 🎉</p>
+      <p style="font-size: 16px; font-weight: bold; color: #38bdf8;">مرحباً بك يا ${safeFirstName} في عائلة سابتاي! 🎉</p>
       <p style="font-size: 14px; color: #cbd5e1; line-height: 1.7;">تم تفعيل حسابك بنجاح. يسعدنا انضمامك إلى نخبة المترجمين في عالم ترجمة وتوقيت الأنمي. إليك دليلك السريع للاستفادة الكاملة من كافة ميزات المنصة:</p>
 
       <div style="background-color: #1e1b4b; border: 1px solid #6d28d9; border-radius: 16px; padding: 20px; margin: 20px 0; font-size: 13px; line-height: 1.8;">
@@ -804,7 +922,7 @@ app.post('/api/auth/verify-email', async (req, res) => {
       </div>
 
       <div style="text-align: center; margin-top: 28px;">
-        <a href="http://localhost:5173" style="background: linear-gradient(135deg, #a855f7 0%, #ec4899 100%); color: #ffffff; padding: 14px 32px; border-radius: 14px; font-weight: 900; text-decoration: none; display: inline-block; font-size: 15px; box-shadow: 0 10px 25px rgba(168, 85, 247, 0.4);">ابتدئ مشروعك الأول الآن 🚀</a>
+        <a href="https://subtie.msoms.ai" style="background: linear-gradient(135deg, #a855f7 0%, #ec4899 100%); color: #ffffff; padding: 14px 32px; border-radius: 14px; font-weight: 900; text-decoration: none; display: inline-block; font-size: 15px; box-shadow: 0 10px 25px rgba(168, 85, 247, 0.4);">ابتدئ مشروعك الأول الآن 🚀</a>
       </div>
 
       <hr style="border: 0; border-top: 1px solid #334155; margin: 30px 0 16px 0;" />
@@ -818,7 +936,7 @@ app.post('/api/auth/verify-email', async (req, res) => {
         <p style="color: #f472b6; font-size: 14px; margin-top: 6px; font-weight: bold;">Subtie AI Fansub Platform | msoms.ai</p>
       </div>
 
-      <p style="font-size: 16px; font-weight: bold; color: #38bdf8;">Welcome to Subtie, ${safeUser.firstName}! 🎉</p>
+      <p style="font-size: 16px; font-weight: bold; color: #38bdf8;">Welcome to Subtie, ${safeFirstName}! 🎉</p>
       <p style="font-size: 14px; color: #cbd5e1; line-height: 1.7;">Your email has been verified successfully. We are excited to have you join our community of anime translators. Here is your getting started guide:</p>
 
       <div style="background-color: #1e1b4b; border: 1px solid #6d28d9; border-radius: 16px; padding: 20px; margin: 20px 0; font-size: 13px; line-height: 1.8;">
@@ -838,7 +956,7 @@ app.post('/api/auth/verify-email', async (req, res) => {
       </div>
 
       <div style="text-align: center; margin-top: 28px;">
-        <a href="http://localhost:5173" style="background: linear-gradient(135deg, #a855f7 0%, #ec4899 100%); color: #ffffff; padding: 14px 32px; border-radius: 14px; font-weight: 900; text-decoration: none; display: inline-block; font-size: 15px; box-shadow: 0 10px 25px rgba(168, 85, 247, 0.4);">Launch Workspace Now 🚀</a>
+        <a href="https://subtie.msoms.ai" style="background: linear-gradient(135deg, #a855f7 0%, #ec4899 100%); color: #ffffff; padding: 14px 32px; border-radius: 14px; font-weight: 900; text-decoration: none; display: inline-block; font-size: 15px; box-shadow: 0 10px 25px rgba(168, 85, 247, 0.4);">Launch Workspace Now 🚀</a>
       </div>
 
       <hr style="border: 0; border-top: 1px solid #334155; margin: 30px 0 16px 0;" />
@@ -857,21 +975,30 @@ app.post('/api/auth/verify-email', async (req, res) => {
 });
 
 // 3. Resend Verification OTP Code
-app.post('/api/auth/resend-verification', async (req, res) => {
+app.post('/api/auth/resend-verification', authOtpLimiter, async (req, res) => {
   const { email } = req.body;
-  const user = findUserByEmail(email);
-
-  if (!user) {
-    return res.status(404).json({ error: 'User account not found.' });
+  if (!isValidEmail(email)) {
+    return res.status(400).json({ error: 'Please provide a valid email address.' });
   }
 
-  const verificationCode = Math.floor(100000 + Math.random() * 900000).toString();
+  const user = findUserByEmail(email);
+  if (!user || user.isVerified) {
+    return res.json({
+      success: true,
+      message: 'If an unverified account exists with this email, a new verification code has been sent.'
+    });
+  }
+
+  const verificationCode = generateOtpCode();
   const users = readUsers();
   users[user.id].verificationCode = verificationCode;
+  users[user.id].verificationExpiry = Date.now() + OTP_EXPIRY_MS;
+  users[user.id].verificationAttempts = 0;
   writeUsers(users);
 
   const userLang = user.preferences?.defaultLanguage || 'ar';
   const isAr = userLang === 'ar';
+  const safeFirstName = escapeHtml(user.firstName);
 
   const emailSubject = isAr
     ? 'منصة سابتاي لترجمة الأنمي — رمز التفعيل الجديد (OTP)'
@@ -880,36 +1007,49 @@ app.post('/api/auth/resend-verification', async (req, res) => {
   const emailHtml = isAr ? `
     <div dir="rtl" style="font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 2px solid #7c3aed; border-radius: 20px; background-color: #0f172a; color: #ffffff;">
       <h2 style="color: #c084fc; text-align: center;">إعادة إرسال رمز التفعيل (OTP)</h2>
-      <p style="font-size: 14px; color: #cbd5e1;">مرحباً ${user.firstName}، رمز تفعيل حسابك الجديد المكون من 6 أرقام هو:</p>
+      <p style="font-size: 14px; color: #cbd5e1;">مرحباً ${safeFirstName}، رمز تفعيل حسابك الجديد المكون من 6 أرقام هو:</p>
       <div style="background: linear-gradient(135deg, #1e1b4b 0%, #311042 100%); border: 2px dashed #c084fc; padding: 20px; text-align: center; border-radius: 16px; margin: 24px 0;">
         <span style="font-size: 36px; font-weight: 900; letter-spacing: 8px; color: #38bdf8; font-family: monospace;">${verificationCode}</span>
       </div>
-      <p style="font-size: 13px; color: #94a3b8; text-align: center;">يرجى إدخال هذا الرمز في منصة سابتاي لإكمال التفعيل.</p>
+      <p style="font-size: 13px; color: #94a3b8; text-align: center;">يرجى إدخال هذا الرمز في منصة سابتاي لإكمال التفعيل. صالح لمدة 15 دقيقة.</p>
     </div>
   ` : `
     <div dir="ltr" style="font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 2px solid #7c3aed; border-radius: 20px; background-color: #0f172a; color: #ffffff;">
       <h2 style="color: #c084fc; text-align: center;">Resent Verification Code (OTP)</h2>
-      <p style="font-size: 14px; color: #cbd5e1;">Hello ${user.firstName}, your new 6-digit verification code is:</p>
+      <p style="font-size: 14px; color: #cbd5e1;">Hello ${safeFirstName}, your new 6-digit verification code is:</p>
       <div style="background: linear-gradient(135deg, #1e1b4b 0%, #311042 100%); border: 2px dashed #c084fc; padding: 20px; text-align: center; border-radius: 16px; margin: 24px 0;">
         <span style="font-size: 36px; font-weight: 900; letter-spacing: 8px; color: #38bdf8; font-family: monospace;">${verificationCode}</span>
       </div>
-      <p style="font-size: 13px; color: #94a3b8; text-align: center;">Enter this code in Subtie to complete account verification.</p>
+      <p style="font-size: 13px; color: #94a3b8; text-align: center;">Enter this code in Subtie to complete account verification. This code expires in 15 minutes.</p>
     </div>
   `;
 
-  await sendMailNotification(user.email, emailSubject, emailHtml);
+  const mailResult = await sendMailNotification(user.email, emailSubject, emailHtml);
+  if (!mailResult.success) {
+    const rollbackUsers = readUsers();
+    if (rollbackUsers[user.id]) {
+      delete rollbackUsers[user.id].verificationCode;
+      delete rollbackUsers[user.id].verificationExpiry;
+      delete rollbackUsers[user.id].verificationAttempts;
+      writeUsers(rollbackUsers);
+    }
+    return res.status(502).json({
+      error: isAr ? 'تعذر إرسال رمز التفعيل. يرجى المحاولة مرة أخرى لاحقاً.' : 'Failed to send verification code. Please try again later.'
+    });
+  }
 
   return res.json({
     success: true,
-    message: isAr ? 'تم إعادة إرسال رمز التفعيل إلى بريدك الإلكتروني.' : 'New verification code sent to your email.'
+    message: isAr ? 'تم إعادة إرسال رمز التفعيل إلى بريدك الإلكتروني (صالح لمدة 15 دقيقة).' : 'New verification code sent to your email (valid for 15 minutes).',
+    expiresInMinutes: 15
   });
 });
 
 // 4. User Login
-app.post('/api/auth/login', (req, res) => {
+app.post('/api/auth/login', authLoginLimiter, (req, res) => {
   const { email, password } = req.body;
 
-  if (!email || !password) {
+  if (!email || !password || typeof email !== 'string' || typeof password !== 'string') {
     return res.status(400).json({ error: 'Email and password are required.' });
   }
 
@@ -938,75 +1078,119 @@ app.post('/api/auth/login', (req, res) => {
     });
   }
 
-  const { passwordHash, verificationCode, passwordResetCode, ...safeUser } = user;
+  const sessionToken = createSession(user.id);
+  setSessionCookie(res, sessionToken);
 
   return res.json({
     success: true,
     message: 'Logged in successfully!',
-    user: safeUser
+    user: sanitizeUser(user)
   });
 });
 
+// 4b. User Logout (Revoke server-side session & clear HttpOnly cookie)
+app.post('/api/auth/logout', (req, res) => {
+  const cookieToken = parseCookie(req);
+  if (cookieToken) {
+    deleteSession(cookieToken);
+  }
+  clearSessionCookie(res);
+  return res.json({ success: true, message: 'Logged out successfully.' });
+});
+
 // 5. Request Password Reset (Forgot Password)
-app.post('/api/auth/forgot-password', async (req, res) => {
+app.post('/api/auth/forgot-password', authOtpLimiter, async (req, res) => {
   const { email } = req.body;
 
-  if (!email) {
-    return res.status(400).json({ error: 'Email address is required.' });
+  if (!isValidEmail(email)) {
+    return res.status(400).json({ error: 'Please provide a valid email address.' });
   }
 
+  const genericMessage = 'If an account exists with this email address, a password reset OTP code has been sent (valid for 15 minutes).';
   const user = findUserByEmail(email);
   if (!user) {
-    return res.status(404).json({ error: 'No account found with this email address.' });
+    return res.json({
+      success: true,
+      message: genericMessage,
+      expiresInMinutes: 15
+    });
   }
 
-  const resetCode = Math.floor(100000 + Math.random() * 900000).toString();
+  const resetCode = generateOtpCode();
   const users = readUsers();
   users[user.id].passwordResetCode = resetCode;
-  users[user.id].passwordResetExpiry = Date.now() + 15 * 60 * 1000; // 15 mins expiry
+  users[user.id].passwordResetExpiry = Date.now() + OTP_EXPIRY_MS;
+  users[user.id].passwordResetAttempts = 0;
   writeUsers(users);
 
+  const safeFirstName = escapeHtml(user.firstName);
   const emailSubject = 'Subtie Platform — Password Reset OTP Code';
   const emailHtml = `
     <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e11d48; background-color: #0f172a; color: #ffffff;">
       <h2 style="color: #f43f5e; text-align: center;">Subtie Password Reset</h2>
-      <p>Hello ${user.firstName},</p>
+      <p>Hello ${safeFirstName},</p>
       <p>You requested to reset your password. Use the following 6-digit OTP code to complete password reset:</p>
       <div style="background-color: #1e1b4b; border: 2px dashed #f43f5e; padding: 15px; text-align: center; border-radius: 12px; margin: 20px 0;">
         <span style="font-size: 32px; font-weight: bold; letter-spacing: 6px; color: #f43f5e;">${resetCode}</span>
       </div>
-      <p>This code will expire in 15 minutes.</p>
+      <p>This code will expire in 15 minutes. If you did not request this, you can safely ignore this email.</p>
     </div>
   `;
 
-  sendMailNotification(user.email, emailSubject, emailHtml);
+  const mailResult = await sendMailNotification(user.email, emailSubject, emailHtml);
+  if (!mailResult.success) {
+    const rollbackUsers = readUsers();
+    if (rollbackUsers[user.id]) {
+      delete rollbackUsers[user.id].passwordResetCode;
+      delete rollbackUsers[user.id].passwordResetExpiry;
+      delete rollbackUsers[user.id].passwordResetAttempts;
+      writeUsers(rollbackUsers);
+    }
+    return res.status(502).json({ error: 'Failed to send password reset email. Please try again later.' });
+  }
 
   return res.json({
     success: true,
-    message: 'Password reset OTP code sent to your email.',
-    devOtp: resetCode
+    message: genericMessage,
+    expiresInMinutes: 15
   });
 });
 
 // 6. Complete Password Reset
-app.post('/api/auth/reset-password', (req, res) => {
+app.post('/api/auth/reset-password', authOtpLimiter, (req, res) => {
   const { email, code, newPassword } = req.body;
 
-  if (!email || !code || !newPassword) {
+  if (!email || !code || !newPassword || typeof email !== 'string' || typeof code !== 'string' || typeof newPassword !== 'string') {
     return res.status(400).json({ error: 'Email, code, and new password are required.' });
   }
 
   const user = findUserByEmail(email);
-  if (!user) {
-    return res.status(404).json({ error: 'User account not found.' });
-  }
-
-  if (String(user.passwordResetCode).trim() !== String(code).trim()) {
-    return res.status(400).json({ error: 'Invalid password reset code.' });
+  if (!user || !user.passwordResetCode) {
+    return res.status(400).json({ error: 'Invalid or expired password reset code.' });
   }
 
   if (user.passwordResetExpiry && Date.now() > user.passwordResetExpiry) {
+    const users = readUsers();
+    delete users[user.id].passwordResetCode;
+    delete users[user.id].passwordResetExpiry;
+    delete users[user.id].passwordResetAttempts;
+    writeUsers(users);
     return res.status(400).json({ error: 'Password reset code has expired. Please request a new code.' });
+  }
+
+  if (!safeOtpEqual(user.passwordResetCode, code)) {
+    const users = readUsers();
+    const attempts = (users[user.id].passwordResetAttempts || 0) + 1;
+    if (attempts >= MAX_OTP_ATTEMPTS) {
+      delete users[user.id].passwordResetCode;
+      delete users[user.id].passwordResetExpiry;
+      delete users[user.id].passwordResetAttempts;
+      writeUsers(users);
+      return res.status(429).json({ error: 'Too many invalid attempts. Please request a new password reset code.' });
+    }
+    users[user.id].passwordResetAttempts = attempts;
+    writeUsers(users);
+    return res.status(400).json({ error: 'Invalid password reset code.' });
   }
 
   const passEval = validatePasswordRules(newPassword);
@@ -1023,7 +1207,9 @@ app.post('/api/auth/reset-password', (req, res) => {
   users[user.id].passwordHash = passwordHash;
   delete users[user.id].passwordResetCode;
   delete users[user.id].passwordResetExpiry;
+  delete users[user.id].passwordResetAttempts;
   writeUsers(users);
+  deleteUserSessions(user.id);
 
   return res.json({
     success: true,
@@ -1036,7 +1222,7 @@ app.get('/api/auth/me', (req, res) => {
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
   res.setHeader('Pragma', 'no-cache');
   res.setHeader('Expires', '0');
-  const userId = req.headers['x-user-id'] || req.query?.userId;
+  const userId = resolveAuthenticatedUserId(req);
   if (!userId) {
     return res.status(401).json({ error: 'Unauthenticated' });
   }
@@ -1048,7 +1234,7 @@ app.get('/api/auth/me', (req, res) => {
     return res.status(404).json({ error: 'User profile not found' });
   }
 
-  const { passwordHash, verificationCode, passwordResetCode, ...safeUser } = user;
+  const safeUser = sanitizeUser(user);
   return res.json({ success: true, user: safeUser, minuteBalance: safeUser.minuteBalance !== undefined ? safeUser.minuteBalance : 0 });
 });
 
@@ -1068,20 +1254,19 @@ app.put('/api/auth/profile', (req, res) => {
 
   const { firstName, lastName, msomsUsername, subscriptions, preferences } = req.body;
 
-  if (firstName) user.firstName = firstName.trim();
-  if (lastName !== undefined) user.lastName = lastName.trim();
-  if (msomsUsername !== undefined) user.msomsUsername = msomsUsername.trim();
+  if (typeof firstName === 'string' && firstName.trim()) user.firstName = firstName.trim();
+  if (typeof lastName === 'string') user.lastName = lastName.trim();
+  if (typeof msomsUsername === 'string') user.msomsUsername = msomsUsername.trim();
   if (subscriptions) user.subscriptions = { ...user.subscriptions, ...subscriptions };
   if (preferences) user.preferences = { ...user.preferences, ...preferences };
 
   users[userId] = user;
   writeUsers(users);
 
-  const { passwordHash, verificationCode, passwordResetCode, ...safeUser } = user;
   return res.json({
     success: true,
     message: 'Profile updated successfully!',
-    user: safeUser
+    user: sanitizeUser(user)
   });
 });
 
@@ -1108,67 +1293,94 @@ app.post('/api/auth/avatar', avatarUpload.single('avatar'), (req, res) => {
   users[userId] = user;
   writeUsers(users);
 
-  const { passwordHash, verificationCode, passwordResetCode, ...safeUser } = user;
   return res.json({
     success: true,
     message: 'Profile avatar uploaded successfully!',
     avatarUrl,
-    user: safeUser
+    user: sanitizeUser(user)
   });
 });
 
-// 10. Request Email Address Change (Sends OTP to new email)
-app.post('/api/auth/change-email/request', async (req, res) => {
+// 10. Request Email Address Change (Requires current password; sends OTP to new email)
+app.post('/api/auth/change-email/request', authOtpLimiter, async (req, res) => {
   const userId = req.headers['x-user-id'] || req.body.userId;
-  const { newEmail } = req.body;
+  const { newEmail, currentPassword } = req.body;
 
   if (!userId) return res.status(401).json({ error: 'Unauthenticated' });
-  if (!newEmail) return res.status(400).json({ error: 'New email address is required.' });
-
-  const cleanNewEmail = newEmail.trim().toLowerCase();
-  const existing = findUserByEmail(cleanNewEmail);
-  if (existing) {
-    return res.status(400).json({ error: 'This email address is already in use by another account.' });
+  if (!currentPassword || typeof currentPassword !== 'string') {
+    return res.status(400).json({ error: 'Current password is required to change your email address.' });
   }
+  if (!isValidEmail(newEmail)) return res.status(400).json({ error: 'A valid new email address is required.' });
 
   const users = readUsers();
   const user = users[userId];
 
   if (!user) return res.status(404).json({ error: 'User account not found' });
 
-  const otp = Math.floor(100000 + Math.random() * 900000).toString();
+  const validCurrent = bcrypt.compareSync(currentPassword, user.passwordHash);
+  if (!validCurrent) {
+    return res.status(401).json({ error: 'Incorrect current password.' });
+  }
+
+  const cleanNewEmail = newEmail.trim().toLowerCase();
+  if (cleanNewEmail === (user.email || '').toLowerCase()) {
+    return res.status(400).json({ error: 'New email address must be different from your current email address.' });
+  }
+
+  const existing = findUserByEmail(cleanNewEmail);
+  if (existing) {
+    return res.status(400).json({ error: 'This email address is already in use by another account.' });
+  }
+
+  const otp = generateOtpCode();
   user.newEmailPending = cleanNewEmail;
   user.newEmailOtp = otp;
+  user.newEmailOtpExpiry = Date.now() + OTP_EXPIRY_MS;
+  user.newEmailOtpAttempts = 0;
   writeUsers(users);
 
+  const safeFirstName = escapeHtml(user.firstName);
+  const safeNewEmail = escapeHtml(cleanNewEmail);
   const emailSubject = 'Subtie Platform — Confirm Email Address Change';
   const emailHtml = `
     <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #7c3aed; background-color: #0f172a; color: #ffffff;">
       <h2 style="color: #a855f7; text-align: center;">Confirm New Email Address</h2>
-      <p>Hello ${user.firstName},</p>
-      <p>You requested to change your Subtie account email address to <b>${cleanNewEmail}</b>. Use the OTP code below to confirm:</p>
+      <p>Hello ${safeFirstName},</p>
+      <p>You requested to change your Subtie account email address to <b>${safeNewEmail}</b>. Use the OTP code below to confirm:</p>
       <div style="background-color: #1e1b4b; border: 2px dashed #a855f7; padding: 15px; text-align: center; border-radius: 12px; margin: 20px 0;">
         <span style="font-size: 32px; font-weight: bold; letter-spacing: 6px; color: #38bdf8;">${otp}</span>
       </div>
+      <p>This code will expire in 15 minutes.</p>
     </div>
   `;
 
-  sendMailNotification(cleanNewEmail, emailSubject, emailHtml);
+  const mailResult = await sendMailNotification(cleanNewEmail, emailSubject, emailHtml);
+  if (!mailResult.success) {
+    const rollbackUsers = readUsers();
+    if (rollbackUsers[userId]) {
+      delete rollbackUsers[userId].newEmailPending;
+      delete rollbackUsers[userId].newEmailOtp;
+      delete rollbackUsers[userId].newEmailOtpExpiry;
+      delete rollbackUsers[userId].newEmailOtpAttempts;
+      writeUsers(rollbackUsers);
+    }
+    return res.status(502).json({ error: 'Failed to send verification code to the new email address. Please try again later.' });
+  }
 
   return res.json({
     success: true,
-    message: `Verification OTP sent to ${cleanNewEmail}.`,
-    devOtp: otp
+    message: `Verification OTP sent to ${cleanNewEmail} (valid for 15 minutes).`,
+    expiresInMinutes: 15
   });
 });
 
 // 11. Confirm Email Address Change OTP
-app.post('/api/auth/change-email/confirm', (req, res) => {
+app.post('/api/auth/change-email/confirm', authOtpLimiter, (req, res) => {
   const userId = req.headers['x-user-id'] || req.body.userId;
   const { code } = req.body;
 
   if (!userId) return res.status(401).json({ error: 'Unauthenticated' });
-  if (!code) return res.status(400).json({ error: 'Verification code is required.' });
+  if (!code || typeof code !== 'string') return res.status(400).json({ error: 'Verification code is required.' });
 
   const users = readUsers();
   const user = users[userId];
@@ -1177,31 +1389,66 @@ app.post('/api/auth/change-email/confirm', (req, res) => {
     return res.status(400).json({ error: 'No pending email change request found.' });
   }
 
-  if (String(user.newEmailOtp).trim() !== String(code).trim()) {
+  if (user.newEmailOtpExpiry && Date.now() > user.newEmailOtpExpiry) {
+    delete user.newEmailPending;
+    delete user.newEmailOtp;
+    delete user.newEmailOtpExpiry;
+    delete user.newEmailOtpAttempts;
+    users[userId] = user;
+    writeUsers(users);
+    return res.status(400).json({ error: 'Verification code has expired. Please request a new code.' });
+  }
+
+  if (!safeOtpEqual(user.newEmailOtp, code)) {
+    const attempts = (user.newEmailOtpAttempts || 0) + 1;
+    if (attempts >= MAX_OTP_ATTEMPTS) {
+      delete user.newEmailPending;
+      delete user.newEmailOtp;
+      delete user.newEmailOtpExpiry;
+      delete user.newEmailOtpAttempts;
+      users[userId] = user;
+      writeUsers(users);
+      return res.status(429).json({ error: 'Too many invalid attempts. Please request a new email change code.' });
+    }
+    user.newEmailOtpAttempts = attempts;
+    users[userId] = user;
+    writeUsers(users);
     return res.status(400).json({ error: 'Invalid verification OTP code.' });
+  }
+
+  const existing = Object.values(users).find(u => u.id !== userId && u.email && u.email.toLowerCase() === user.newEmailPending.toLowerCase());
+  if (existing) {
+    delete user.newEmailPending;
+    delete user.newEmailOtp;
+    delete user.newEmailOtpExpiry;
+    delete user.newEmailOtpAttempts;
+    users[userId] = user;
+    writeUsers(users);
+    return res.status(400).json({ error: 'This email address is already in use by another account.' });
   }
 
   user.email = user.newEmailPending;
   delete user.newEmailPending;
   delete user.newEmailOtp;
+  delete user.newEmailOtpExpiry;
+  delete user.newEmailOtpAttempts;
   users[userId] = user;
   writeUsers(users);
 
-  const { passwordHash, verificationCode, passwordResetCode, ...safeUser } = user;
   return res.json({
     success: true,
     message: 'Email address updated successfully!',
-    user: safeUser
+    user: sanitizeUser(user)
   });
 });
 
 // 12. Change Password (Logged-in user)
-app.post('/api/auth/change-password', (req, res) => {
+app.post('/api/auth/change-password', authOtpLimiter, (req, res) => {
   const userId = req.headers['x-user-id'] || req.body.userId;
   const { currentPassword, newPassword } = req.body;
 
   if (!userId) return res.status(401).json({ error: 'Unauthenticated' });
-  if (!currentPassword || !newPassword) {
+  if (!currentPassword || !newPassword || typeof currentPassword !== 'string' || typeof newPassword !== 'string') {
     return res.status(400).json({ error: 'Current password and new password are required.' });
   }
 
@@ -1224,8 +1471,12 @@ app.post('/api/auth/change-password', (req, res) => {
 
   const salt = bcrypt.genSaltSync(10);
   user.passwordHash = bcrypt.hashSync(newPassword, salt);
+  delete user.passwordResetCode;
+  delete user.passwordResetExpiry;
+  delete user.passwordResetAttempts;
   users[userId] = user;
   writeUsers(users);
+  deleteUserSessions(userId);
 
   return res.json({
     success: true,
@@ -1256,7 +1507,7 @@ function getEnrichedUsersList() {
     }
 
     const totalPaid = getUserTotalPaid(u.id);
-    const { passwordHash, verificationCode, passwordResetCode, ...safe } = u;
+    const safe = sanitizeUser(u);
 
     return {
       ...safe,
@@ -1555,18 +1806,67 @@ app.post('/api/settings/health-check', async (req, res) => {
 // PROJECT & MEDIA API ENDPOINTS (ROLE-AWARE & USER-SCOPED)
 // ====================================================
 
-// 15. Upload Media & Create Project (User-Scoped Storage)
+// 15. Upload Media & Create Project (User-Scoped Storage + Server-Side Validation)
 app.post('/api/upload', upload.single('video'), (req, res) => {
   const { projectName, projectType, mediaTitle } = req.body;
   const projectId = req.projectId;
-  const userId = req.userId;
+  const userId = req.headers['x-user-id'] || req.userId;
+
+  const users = readUsers();
+  const ownerUser = users[userId];
+  if (!ownerUser) {
+    if (req.file?.path && fs.existsSync(req.file.path)) {
+      try { fs.unlinkSync(req.file.path); } catch (_) {}
+    }
+    return res.status(401).json({ error: 'Authentication required to upload media.' });
+  }
 
   if (!req.file) {
     return res.status(400).json({ error: 'No video file uploaded' });
   }
 
-  const users = readUsers();
-  const ownerUser = users[userId] || { firstName: 'Subtie', lastName: 'User', email: 'guest@msoms.ai' };
+  const cleanupRejectedUpload = () => {
+    try {
+      const dir = path.dirname(req.file.path);
+      if (fs.existsSync(req.file.path)) fs.unlinkSync(req.file.path);
+      if (fs.existsSync(dir) && fs.readdirSync(dir).length === 0) fs.rmdirSync(dir);
+    } catch (_) {}
+  };
+
+  if (!req.file.size || req.file.size === 0) {
+    cleanupRejectedUpload();
+    return res.status(400).json({ error: 'Uploaded file is empty (0 bytes). Please upload a valid video file.' });
+  }
+
+  const allowedMediaExts = new Set(['.mp4', '.mkv', '.webm', '.avi', '.mov', '.flv', '.ts', '.wmv', '.m4v', '.mp3', '.wav', '.m4a']);
+  const origExt = path.extname(req.file.originalname || '').toLowerCase();
+  if (!allowedMediaExts.has(origExt)) {
+    cleanupRejectedUpload();
+    return res.status(400).json({ error: `Unsupported file type (${origExt || 'unknown'}). Please upload a valid video or audio file.` });
+  }
+
+  // Basic magic-byte signature validation to reject plain text / SRT renamed as .mp4
+  try {
+    const fd = fs.openSync(req.file.path, 'r');
+    const headBuf = Buffer.alloc(64);
+    const bytesRead = fs.readSync(fd, headBuf, 0, 64, 0);
+    fs.closeSync(fd);
+    const head = headBuf.subarray(0, bytesRead);
+    const isMp4OrMov = head.length >= 8 && head.subarray(4, 8).toString('ascii') === 'ftyp';
+    const isMkvOrWebm = head.length >= 4 && head[0] === 0x1a && head[1] === 0x45 && head[2] === 0xdf && head[3] === 0xa3;
+    const isAviOrWav = head.length >= 4 && head.subarray(0, 4).toString('ascii') === 'RIFF';
+    const isFlv = head.length >= 3 && head.subarray(0, 3).toString('ascii') === 'FLV';
+    const isTs = head.length >= 1 && head[0] === 0x47;
+    const isWmv = head.length >= 4 && head[0] === 0x30 && head[1] === 0x26 && head[2] === 0xb2 && head[3] === 0x75;
+    const isMp3 = head.length >= 3 && (head.subarray(0, 3).toString('ascii') === 'ID3' || (head[0] === 0xff && (head[1] & 0xe0) === 0xe0));
+    if (!(isMp4OrMov || isMkvOrWebm || isAviOrWav || isFlv || isTs || isWmv || isMp3)) {
+      cleanupRejectedUpload();
+      return res.status(400).json({ error: 'Invalid media file content. File header does not match a supported video/audio format.' });
+    }
+  } catch (sigErr) {
+    cleanupRejectedUpload();
+    return res.status(400).json({ error: 'Failed to inspect uploaded media file.' });
+  }
 
   // Resilient folder name resolution from body, custom header, query, or safeFolderName
   const resolvedProjectName = (projectName && projectName.trim())
@@ -1604,8 +1904,6 @@ app.post('/api/upload', upload.single('video'), (req, res) => {
   };
 
   writeProjects(projects);
-
-  console.log(`[Upload Success] Created user-scoped project ${projectId} for user ${userId} under: ${projectDir}`);
 
   return res.json({
     success: true,
@@ -2717,9 +3015,16 @@ function parseTimestampToSeconds(ts) {
 
 // 17. Get All Projects (Role-Filtered)
 
-// 16. Test Model Endpoint
+// 16. Test Model Endpoint (Admin Only)
 app.post('/api/settings/test-model', async (req, res) => {
   try {
+    const userId = req.headers['x-user-id'];
+    const users = readUsers();
+    const requester = users[userId];
+    if (!requester || requester.role !== 'Admin') {
+      return res.status(403).json({ success: false, error: 'Admin privileges required.' });
+    }
+
     const { modelName } = req.body;
     if (!modelName) {
       return res.status(400).json({ success: false, error: 'Model name is required.' });
@@ -2735,8 +3040,6 @@ app.post('/api/settings/test-model', async (req, res) => {
       config: { maxOutputTokens: 100 }
     });
 
-    
-    console.log('[Test Model] raw response:', JSON.stringify(response, null, 2));
     let text = response.text || '';
     if (!text && response.candidates && response.candidates.length > 0) {
       text = response.candidates[0].content?.parts?.[0]?.text || '';
@@ -2748,7 +3051,7 @@ app.post('/api/settings/test-model', async (req, res) => {
   }
 });
 
-// 15b. Fetch Global Dashboard Stats
+// 15b. Fetch Global Dashboard Stats (excludes failed/cancelled/unverified torrent jobs)
 app.get('/api/dashboard-stats', (req, res) => {
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
   const projects = readProjects();
@@ -2760,6 +3063,8 @@ app.get('/api/dashboard-stats', (req, res) => {
   const uniqueFolders = new Set();
 
   Object.values(projects).forEach(p => {
+    const status = String(p.status || '').toLowerCase();
+    if (status === 'failed' || status === 'cancelled' || status === 'downloading_torrent') return;
     uniqueFolders.add(p.projectName || 'Uncategorized');
     const t = String(p.projectType || '').toLowerCase();
     if (t.includes('clip') || t.includes('مقطع')) totalClips++;
@@ -3203,22 +3508,54 @@ app.post('/api/folders/generate-cover', async (req, res) => {
 app.post('/api/torrent/ingest', torrentUpload.single('torrentFile'), async (req, res) => {
   try {
     const { projectName, projectType, mediaTitle, magnetLink } = req.body;
-    const userId = req.headers['x-user-id'] || req.body?.userId || 'usr_guest';
+    const userId = req.headers['x-user-id'];
     const users = readUsers();
-    const ownerUser = users[userId] || { firstName: 'Subtie', lastName: 'User', email: 'guest@msoms.ai' };
+    const ownerUser = users[userId];
+    if (!ownerUser) {
+      if (req.file?.path && fs.existsSync(req.file.path)) {
+        try { fs.unlinkSync(req.file.path); } catch (_) {}
+      }
+      return res.status(401).json({ error: 'Authentication required to ingest torrents.' });
+    }
+
+    const cleanupTorrentFile = () => {
+      if (req.file?.path && fs.existsSync(req.file.path)) {
+        try { fs.unlinkSync(req.file.path); } catch (_) {}
+      }
+    };
+
+    const torrentSource = req.file ? req.file.path : (magnetLink || '').trim();
+    if (!torrentSource) {
+      return res.status(400).json({ error: 'Please provide either a .torrent file or a valid magnet link.' });
+    }
+
+    // Validate magnet infohash (40-char hex or 32-char base32) or .torrent bencode signature
+    if (req.file) {
+      if (!req.file.size || req.file.size < 10) {
+        cleanupTorrentFile();
+        return res.status(400).json({ error: 'Invalid or empty .torrent file.' });
+      }
+      const head = fs.readFileSync(req.file.path);
+      const isBencodedDict = head[0] === 0x64; // 'd'
+      const hasInfoDict = head.includes(Buffer.from('4:info'));
+      if (!isBencodedDict || !hasInfoDict) {
+        cleanupTorrentFile();
+        return res.status(400).json({ error: 'Malformed .torrent file. Missing valid torrent metainfo.' });
+      }
+    } else {
+      const magnetMatch = torrentSource.match(/^magnet:\?.*xt=urn:btih:([a-fA-F0-9]{40}|[a-zA-Z2-7]{32})(?:&|$)/i);
+      if (!magnetMatch) {
+        return res.status(400).json({ error: 'Invalid magnet link. Must include a valid 40-char hex or 32-char base32 btih infohash.' });
+      }
+    }
 
     const resolvedProjectName = (projectName && projectName.trim())
       || (req.headers['x-project-name'] ? decodeURIComponent(req.headers['x-project-name']).trim() : null)
       || (req.query?.projectName ? req.query.projectName.trim() : null)
       || 'Torrent Project';
 
-    const projectId = 'subtie_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7);
+    const projectId = 'subtie_' + Date.now() + '_' + crypto.randomBytes(4).toString('hex');
     const safeFolderName = resolvedProjectName.replace(/[/\\?%*:|"<>]/g, '_').trim();
-
-    const torrentSource = req.file ? req.file.path : (magnetLink || '').trim();
-    if (!torrentSource) {
-      return res.status(400).json({ error: 'Please provide either a .torrent file or a valid magnet link.' });
-    }
 
     const projects = readProjects();
     projects[projectId] = {
@@ -3364,8 +3701,12 @@ app.post('/api/torrent/:id/cancel', (req, res) => {
   const users = readUsers();
   const user = users[userId];
 
+  if (!user) {
+    return res.status(401).json({ error: 'Unauthorized' });
+  }
+
   // Security check: only owner or admin can cancel
-  if (p && user && user.role !== 'Admin' && p.ownerId !== userId) {
+  if (p && user.role !== 'Admin' && p.ownerId !== userId) {
     return res.status(403).json({ error: 'Forbidden: You do not own this project.' });
   }
 
@@ -3373,6 +3714,7 @@ app.post('/api/torrent/:id/cancel', (req, res) => {
   if (projects[req.params.id]) {
     projects[req.params.id].status = 'cancelled';
     projects[req.params.id].processingStatus = 'Torrent cancelled by user';
+    projects[req.params.id].updatedAt = new Date().toISOString();
     writeProjects(projects);
   }
   res.json({ success: true, cancelled });
@@ -3546,9 +3888,18 @@ app.post('/api/project/:id/assign-auditor', (req, res) => {
   const projects = readProjects();
   const project = projects[id];
   const users = readUsers();
+  const requester = users[userId];
+
+  if (!requester) {
+    return res.status(401).json({ error: 'Unauthorized' });
+  }
 
   if (!project) {
     return res.status(404).json({ error: 'Project not found' });
+  }
+
+  if (requester.role !== 'Admin' && project.ownerId !== userId) {
+    return res.status(403).json({ error: 'Forbidden: Only project owner or Admin can assign an auditor.' });
   }
 
   const auditor = users[auditorId];
@@ -3573,8 +3924,16 @@ app.post('/api/project/:id/assign-auditor', (req, res) => {
 // 21. Export Subtitle Endpoint (.SRT or .ASS)
 app.get('/api/project/:id/export', (req, res) => {
   const { id } = req.params;
-  const format = (req.query.format || 'srt').toLowerCase();
+  const userId = req.headers['x-user-id'] || req.query.userId;
+  const rawFormat = String(req.query.format || 'srt').toLowerCase();
+  const format = ['srt', 'vtt', 'ass', 'ssa'].includes(rawFormat) ? rawFormat : 'srt';
   const lang = (req.query.lang || 'ar').toLowerCase();
+
+  const users = readUsers();
+  const user = users[userId];
+  if (!user) {
+    return res.status(401).send('Unauthorized');
+  }
 
   const projects = readProjects();
   const project = projects[id];
@@ -3582,6 +3941,25 @@ app.get('/api/project/:id/export', (req, res) => {
   if (!project || !project.subtitles) {
     return res.status(404).send('Project not found');
   }
+
+  if (user.role !== 'Admin' && project.ownerId !== userId && project.auditorId !== userId) {
+    return res.status(403).send('Forbidden');
+  }
+
+  const sanitizePlainSubtitleText = (raw) =>
+    String(raw || '')
+      .replace(/<script[\s\S]*?<\/script>/gi, '')
+      .replace(/<style[\s\S]*?<\/style>/gi, '')
+      .replace(/<[^>]*>/g, '')
+      .replace(/\r?\n/g, ' ')
+      .trim();
+
+  const sanitizeAssText = (raw) =>
+    String(raw || '')
+      .replace(/\{[^}]*\}/g, (match) => `(${match.slice(1, -1)})`)
+      .replace(/<[^>]*>/g, '')
+      .replace(/\r?\n/g, '\\N')
+      .trim();
 
   const safeProj = (project.projectName || 'Project').replace(/[/\\?%*:|"<>]/g, '-').trim();
   let safeEp = (project.mediaTitle || 'Episode').replace(/[/\\?%*:|"<>]/g, '-').trim();
@@ -3593,7 +3971,7 @@ app.get('/api/project/:id/export', (req, res) => {
 
   if (format === 'ass' || format === 'ssa') {
     const isSsa = format === 'ssa';
-    const projTitle = project.projectName || 'Subtie Fansub';
+    const projTitle = sanitizePlainSubtitleText(project.projectName || 'Subtie Fansub');
 
     let scriptInfo = `${BOM}[Script Info]\n`;
     scriptInfo += `; Script generated by Subtie Fansub AI\n`;
@@ -3660,7 +4038,7 @@ app.get('/api/project/:id/export', (req, res) => {
         : lang === 'ja'
         ? (sub?.japaneseText || '')
         : (sub?.arabicText || sub?.englishText || sub?.japaneseText || '');
-      const text = String(rawText || '').trim();
+      const text = sanitizeAssText(rawText);
       if (!text) return;
 
       const start = formatAssTime(sub.startTime || sub.startSeconds || '00:00:00,000');
@@ -3683,8 +4061,10 @@ app.get('/api/project/:id/export', (req, res) => {
       let posTag = '';
       if (sub.assPosition) {
         let p = String(sub.assPosition).trim();
-        if (!p.startsWith('\\')) p = '\\' + p;
-        posTag = `{${p}}`;
+        if (/^\\?an[1-9]$/i.test(p)) {
+          if (!p.startsWith('\\')) p = '\\' + p;
+          posTag = `{${p}}`;
+        }
       } else if (isTitle) {
         posTag = '{\\an8}';
       } else if (sub.category === 'screen') {
@@ -3693,9 +4073,8 @@ app.get('/api/project/:id/export', (req, res) => {
         posTag = '{\\an8}';
       }
 
-      const hasOverride = text.includes('{\\an') || text.includes('\\pos') || text.includes('{\\a');
       let finalText = text;
-      if (!hasOverride && posTag && posTag !== '{\\an2}') {
+      if (posTag && posTag !== '{\\an2}') {
         finalText = `${posTag}${text}`;
       }
 
@@ -3708,11 +4087,26 @@ app.get('/api/project/:id/export', (req, res) => {
     return res.send(scriptInfo + styles + events);
   }
 
+  if (format === 'vtt') {
+    let vtt = `${BOM}WEBVTT\n\n`;
+    project.subtitles.forEach((sub, idx) => {
+      const raw = lang === 'en' ? (sub.englishText || '') : lang === 'ja' ? (sub.japaneseText || '') : (sub.arabicText || '');
+      const text = sanitizePlainSubtitleText(raw);
+      const start = formatSecondsToTimestampStr(sub.startTime || '00:00:00,000').replace(',', '.');
+      const end = formatSecondsToTimestampStr(sub.endTime || '00:00:05,000').replace(',', '.');
+      vtt += `${idx + 1}\n${start} --> ${end}\n${text}\n\n`;
+    });
+    res.setHeader('Content-Type', 'text/vtt; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${encodedFilename}"; filename*=UTF-8''${encodedFilename}`);
+    return res.send(vtt);
+  }
+
   let srt = `${BOM}`;
   project.subtitles.forEach((sub, idx) => {
-    const text = lang === 'en' ? (sub.englishText || '') : lang === 'ja' ? (sub.japaneseText || '') : (sub.arabicText || '');
-    const start = formatSecondsToTimestampstamp(sub.startTime || '00:00:00,000');
-    const end = formatSecondsToTimestampstamp(sub.endTime || '00:00:05,000');
+    const raw = lang === 'en' ? (sub.englishText || '') : lang === 'ja' ? (sub.japaneseText || '') : (sub.arabicText || '');
+    const text = sanitizePlainSubtitleText(raw);
+    const start = formatSecondsToTimestampStr(sub.startTime || '00:00:00,000');
+    const end = formatSecondsToTimestampStr(sub.endTime || '00:00:05,000');
     srt += `${idx + 1}\n${start} --> ${end}\n${text}\n\n`;
   });
 
@@ -3721,7 +4115,7 @@ app.get('/api/project/:id/export', (req, res) => {
   res.send(srt);
 });
 
-function formatSecondsToTimestampstamp(ts) {
+function formatSecondsToTimestampStr(ts) {
   let str = String(ts || '00:00:00,000').trim().replace('.', ',');
   if (str.length === 8) str += ',000';
   return str;
@@ -3748,11 +4142,20 @@ app.delete('/api/project/:id', (req, res) => {
     return res.status(403).json({ error: 'Forbidden' });
   }
 
+  // Cascade-cancel any active torrent/download job so deleting never orphans jobs
+  try {
+    torrentService.cancelJob(id);
+  } catch (cancelErr) {
+    console.warn(`[Project Deletion] Failed to cancel active job for ${id}:`, cancelErr.message);
+  }
+
   const folderOwnerId = project.ownerId || 'usr_guest';
+  const safeFolderName = (project.projectName || 'Uncategorized').replace(/[\/\\?%*:|"<>]/g, '_').trim();
+  const nestedProjectDir = path.join(UPLOADS_DIR, folderOwnerId, safeFolderName, id);
   const userProjectDir = path.join(UPLOADS_DIR, folderOwnerId, id);
   const rootProjectDir = path.join(UPLOADS_DIR, id);
 
-  [userProjectDir, rootProjectDir].forEach(dir => {
+  [nestedProjectDir, userProjectDir, rootProjectDir].forEach(dir => {
     if (fs.existsSync(dir)) {
       try {
         fs.rmSync(dir, { recursive: true, force: true });

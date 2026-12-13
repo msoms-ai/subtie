@@ -32,9 +32,21 @@ export default function App() {
     }
   });
 
-  // App Global Settings (Bilingual & Light/Dark Mode)
-  const [lang, setLang] = useState(() => user?.preferences?.defaultLanguage || 'ar'); // 'en', 'ar', 'ja'
-  const [theme, setTheme] = useState(() => user?.preferences?.defaultTheme || 'dark'); // 'light' or 'dark'
+  // App Global Settings (Bilingual & Light/Dark Mode, persisted across reloads even when signed out)
+  const [lang, setLang] = useState(() => {
+    try {
+      const saved = localStorage.getItem('subtie_lang');
+      if (saved === 'en' || saved === 'ar') return saved;
+    } catch (e) {}
+    return user?.preferences?.defaultLanguage || 'ar';
+  });
+  const [theme, setTheme] = useState(() => {
+    try {
+      const saved = localStorage.getItem('subtie_theme');
+      if (saved === 'light' || saved === 'dark') return saved;
+    } catch (e) {}
+    return user?.preferences?.defaultTheme || 'dark';
+  });
 
   // Modals
   const [isAuthOpen, setIsAuthOpen] = useState(false);
@@ -326,32 +338,58 @@ export default function App() {
         setView('landing');
         setCurrentProject(null);
       } else if (state.view === 'projects') {
+        if (!user) { setView('landing'); setCurrentProject(null); return; }
         setView('projects');
         setCurrentProject(null);
         if (state.subtieFolder !== undefined) {
           setLastSelectedFolder(state.subtieFolder);
         }
       } else if (state.view === 'editor') {
-        if (state.projectId) {
-          setView('editor');
-        }
+        if (!user || !state.projectId) { setView('landing'); setCurrentProject(null); return; }
+        setView('editor');
       } else if (state.view === 'wizard') {
+        if (!user) { setView('landing'); setCurrentProject(null); setIsAuthOpen(true); return; }
         setView('wizard');
       } else if (state.view === 'pricing') {
         setView('pricing');
       } else if (state.view === 'admin') {
+        if (user?.role !== 'Admin') { setView('landing'); return; }
         setView('admin');
       }
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
-  }, []);
+  }, [user]);
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    try {
+      await fetch('/api/auth/logout', { method: 'POST', credentials: 'include' });
+    } catch (e) {}
+    try {
+      localStorage.removeItem('subtie_user');
+      localStorage.removeItem('subtie_viewed_projects');
+    } catch (e) {}
     setUser(null);
+    setCurrentProject(null);
+    setAssignAuditorProject(null);
+    setPreSelectedFolder('');
+    setLastSelectedFolder(null);
+    setViewedProjectIds([]);
+    setUnreadProjectsCount(0);
+    setActiveActivitiesCount(0);
+    setPaymentModalData(null);
+    setIsAuthOpen(false);
     setIsProfileOpen(false);
     setIsAdminConsoleOpen(false);
+    setIsActivitiesOpen(false);
+    setIsAboutOpen(false);
+    setIsContactOpen(false);
+    setIsRulesOpen(false);
     setView('landing');
+    try {
+      window.history.replaceState({ view: 'landing' }, '', '/');
+    } catch (e) {}
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const handleStartWizard = (folder = '') => {
@@ -424,19 +462,19 @@ export default function App() {
   };
 
   const toggleLang = (explicitLang) => {
-    if (typeof explicitLang === 'string') {
-      setLang(explicitLang);
-    } else {
-      setLang(prev => (prev === 'en' ? 'ar' : 'en'));
-    }
+    setLang(prev => {
+      const next = typeof explicitLang === 'string' ? explicitLang : (prev === 'en' ? 'ar' : 'en');
+      try { localStorage.setItem('subtie_lang', next); } catch (e) {}
+      return next;
+    });
   };
 
   const toggleTheme = (explicitTheme) => {
-    if (typeof explicitTheme === 'string') {
-      setTheme(explicitTheme);
-    } else {
-      setTheme(prev => (prev === 'light' ? 'dark' : 'light'));
-    }
+    setTheme(prev => {
+      const next = typeof explicitTheme === 'string' ? explicitTheme : (prev === 'light' ? 'dark' : 'light');
+      try { localStorage.setItem('subtie_theme', next); } catch (e) {}
+      return next;
+    });
   };
 
   const isAr = lang === 'ar';
