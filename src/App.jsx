@@ -364,8 +364,23 @@ export default function App() {
         setView('admin');
       }
     };
+    const onPageShow = (e) => {
+      if (e.persisted) {
+        try {
+          if (!localStorage.getItem('subtie_user')) {
+            setUser(null);
+            setCurrentProject(null);
+            setView('landing');
+          }
+        } catch (_) {}
+      }
+    };
     window.addEventListener('popstate', onPopState);
-    return () => window.removeEventListener('popstate', onPopState);
+    window.addEventListener('pageshow', onPageShow);
+    return () => {
+      window.removeEventListener('popstate', onPopState);
+      window.removeEventListener('pageshow', onPageShow);
+    };
   }, [user]);
 
   const handleLogout = async () => {

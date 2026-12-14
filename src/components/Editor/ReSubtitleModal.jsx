@@ -17,7 +17,9 @@ export default function ReSubtitleModal({ isOpen, onClose, project, videoDuratio
     let generatedChunks = [];
     for (let i = 0; i < totalChunks; i++) {
       const start = i * chunkDuration;
-      const end = (i + 1) * chunkDuration;
+      const end = videoDurationSeconds > 0
+        ? Math.min((i + 1) * chunkDuration, Math.ceil(videoDurationSeconds))
+        : (i + 1) * chunkDuration;
       
       const chunkSubs = project.subtitles.filter(s => (s.startSeconds >= start && s.startSeconds < end));
       

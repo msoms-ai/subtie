@@ -24,6 +24,7 @@ const MANGA_HERO_SLIDES = [
 
 export default function LandingHero({ onStartWizard, onLoadProject, onOpenActivities, activeActivitiesCount = 0, lang = 'en' }) {
   const [hoveredCloud, setHoveredCloud] = useState(false);
+  const [statsLoading, setStatsLoading] = useState(true);
   const [stats, setStats] = useState({
     totalProjects: 0,
     totalClips: 0,
@@ -44,8 +45,9 @@ export default function LandingHero({ onStartWizard, onLoadProject, onOpenActivi
   useEffect(() => {
     fetch('/api/dashboard-stats', { cache: 'no-store' })
       .then(res => res.json())
-      .then(data => data.success && setStats(data.stats))
-      .catch(err => console.error('Dashboard stats fetch failed:', err));
+      .then(data => { if (data.success) setStats(data.stats); })
+      .catch(err => console.error('Dashboard stats fetch failed:', err))
+      .finally(() => setStatsLoading(false));
   }, []);
 
   const currentSlide = MANGA_HERO_SLIDES[currentSlideIndex];
@@ -194,7 +196,7 @@ export default function LandingHero({ onStartWizard, onLoadProject, onOpenActivi
               {isAr ? 'إجمالي المشاريع المنشأة' : 'Total Projects Created'}
             </span>
             <h4 className="text-3xl font-black text-white theme-light:text-sky-950">
-              {stats.totalProjects || 0}
+              {statsLoading ? '—' : (stats.totalProjects || 0)}
             </h4>
           </div>
 
@@ -207,7 +209,7 @@ export default function LandingHero({ onStartWizard, onLoadProject, onOpenActivi
               {isAr ? 'مقاطع الفيديو المترجمة' : 'Total Video Clips'}
             </span>
             <h4 className="text-3xl font-black text-white theme-light:text-indigo-950">
-              {stats.totalClips || 0}
+              {statsLoading ? '—' : (stats.totalClips || 0)}
             </h4>
           </div>
 
@@ -220,7 +222,7 @@ export default function LandingHero({ onStartWizard, onLoadProject, onOpenActivi
               {isAr ? 'حلقات الأنمي المترجمة' : 'Total Anime Episodes'}
             </span>
             <h4 className="text-3xl font-black text-white theme-light:text-purple-950">
-              {stats.totalEpisodes || 0}
+              {statsLoading ? '—' : (stats.totalEpisodes || 0)}
             </h4>
           </div>
 
@@ -233,7 +235,7 @@ export default function LandingHero({ onStartWizard, onLoadProject, onOpenActivi
               {isAr ? 'أفلام الأنمي المترجمة' : 'Total Anime Movies'}
             </span>
             <h4 className="text-3xl font-black text-white theme-light:text-pink-950">
-              {stats.totalMovies || 0}
+              {statsLoading ? '—' : (stats.totalMovies || 0)}
             </h4>
           </div>
 
@@ -246,7 +248,7 @@ export default function LandingHero({ onStartWizard, onLoadProject, onOpenActivi
               {isAr ? 'تريلرات الأنمي المترجمة' : 'Total Anime Trailers'}
             </span>
             <h4 className="text-3xl font-black text-white theme-light:text-amber-950">
-              {stats.totalTrailers || 0}
+              {statsLoading ? '—' : (stats.totalTrailers || 0)}
             </h4>
           </div>
 
@@ -259,7 +261,7 @@ export default function LandingHero({ onStartWizard, onLoadProject, onOpenActivi
               {isAr ? 'إجمالي الأسطر المترجمة' : 'Total Translated Lines'}
             </span>
             <h4 className="text-3xl font-black text-emerald-400 theme-light:text-emerald-800">
-              {stats.totalLines ?? stats.totalTranslatedLines ?? 0}
+              {statsLoading ? '—' : (stats.totalLines ?? stats.totalTranslatedLines ?? 0)}
             </h4>
           </div>
 

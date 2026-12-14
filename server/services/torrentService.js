@@ -179,7 +179,7 @@ class TorrentService {
         downloadedMb: '0.0',
         totalMb: '...',
         numPeers: currentPeers,
-        numSeeds: currentPeers,
+        numSeeds: 0,
         eta: '--',
         message: currentPeers > 0
           ? `جاري الاتصال بالسرب وفحص المحتوى (${currentPeers} متصلين)...`
@@ -211,15 +211,15 @@ class TorrentService {
                         (torrent.progress >= 0.999 && total > 0) ||
                         (total > 0 && (downloaded / total) >= 0.995);
 
-    const rawPct = total > 0 ? Math.round((downloaded / total) * 100) : (jobData.progress || 0);
-    const pct = isVideoDone ? 100 : Math.min(99, Math.max(jobData.progress || 0, rawPct));
+    const rawPct = total > 0 ? Math.round((downloaded / total) * 100) : 0;
+    const pct = isVideoDone ? 100 : (total > 0 ? Math.min(99, Math.max(jobData.progress || 0, rawPct)) : 0);
     const speedBytes = torrent.downloadSpeed || 0;
     const speedMb = (speedBytes / (1024 * 1024)).toFixed(2);
     const downloadedMb = (downloaded / (1024 * 1024)).toFixed(1);
     const totalMb = total > 0 ? (total / (1024 * 1024)).toFixed(1) : '...';
 
     const etaFormatted = isVideoDone ? '0m 0s' : formatEta(torrent.timeRemaining);
-    const numSeeds = numPeers; // in webtorrent, numPeers is total active peers in swarm
+    const numSeeds = total > 0 ? (torrent.wires ? torrent.wires.filter(w => !w.peerChoking).length : 0) : 0;
 
     jobData.progress = pct;
     jobData.downloadedBytes = downloaded;

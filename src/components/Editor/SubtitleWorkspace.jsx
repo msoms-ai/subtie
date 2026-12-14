@@ -139,18 +139,42 @@ export default function SubtitleWorkspace({ initialProject, onSaveAndClose, onAd
     const sub = subtitles.find(s => s.id === id);
     if (!sub) return;
 
-    const rawStart = draft?.startTime !== undefined ? draft.startTime : sub.startTime;
-    const rawEnd = draft?.endTime !== undefined ? draft.endTime : sub.endTime;
+    const rawStart = String(draft?.startTime !== undefined ? draft.startTime : (sub.startTime ?? '')).trim();
+    const rawEnd = String(draft?.endTime !== undefined ? draft.endTime : (sub.endTime ?? '')).trim();
+
+    if (!rawStart || !rawEnd) {
+      alert(isAr ? 'يرجى إدخال وقت البداية والنهاية معاً.' : 'Both start time and end time are required.');
+      return;
+    }
+
+    if (rawStart.includes('-') || rawEnd.includes('-')) {
+      alert(isAr ? 'لا يمكن أن يكون التوقيت قيمة سالبة.' : 'Timestamps cannot be negative.');
+      return;
+    }
 
     const cleanStart = normalizeTimestamp(rawStart);
-    let cleanEnd = normalizeTimestamp(rawEnd);
+    const cleanEnd = normalizeTimestamp(rawEnd);
 
-    let startSec = parseTimestampToSeconds(cleanStart);
-    let endSec = parseTimestampToSeconds(cleanEnd);
+    const startSec = parseTimestampToSeconds(cleanStart);
+    const endSec = parseTimestampToSeconds(cleanEnd);
+
+    if (Number.isNaN(startSec) || Number.isNaN(endSec)) {
+      alert(isAr ? 'صيغة التوقيت غير صالحة.' : 'Invalid timestamp format.');
+      return;
+    }
 
     if (endSec <= startSec) {
-      endSec = startSec + 1.5;
-      cleanEnd = formatSecondsToTimestamp(endSec);
+      alert(isAr ? 'يجب أن يكون وقت النهاية أكبر من وقت البداية.' : 'End time must be strictly greater than start time.');
+      return;
+    }
+
+    if (videoDurationSeconds > 0 && endSec > videoDurationSeconds + 0.05) {
+      alert(
+        isAr
+          ? `لا يمكن أن يتجاوز وقت النهاية مدة الفيديو (${formatSecondsToTimestamp(videoDurationSeconds)}).`
+          : `End time cannot exceed video duration (${formatSecondsToTimestamp(videoDurationSeconds)}).`
+      );
+      return;
     }
 
     const updatedSubtitles = subtitles.map(s => {
@@ -341,7 +365,16 @@ export default function SubtitleWorkspace({ initialProject, onSaveAndClose, onAd
   }, []);
 
   // Toggle Human Check Approved Status
-  const handleApproveAll = () => { setSubtitles(prev => prev.map(sub => ({ ...sub, approved: true }))); };
+  const handleApproveAll = () => {
+    if (!subtitles || subtitles.length === 0) {
+      setToastMsg(isAr ? 'لا توجد أسطر ترجمة لاعتمادها.' : 'No subtitle lines to approve.');
+      setTimeout(() => setToastMsg(null), 2500);
+      return;
+    }
+    setSubtitles(prev => prev.map(sub => ({ ...sub, approved: true })));
+    setToastMsg(isAr ? 'تم اعتماد جميع الأسطر.' : 'All subtitle lines approved.');
+    setTimeout(() => setToastMsg(null), 2000);
+  };
 
   const handleToggleApproved = (id) => {
     setSubtitles(prev =>
@@ -372,6 +405,11 @@ export default function SubtitleWorkspace({ initialProject, onSaveAndClose, onAd
 
   // Save project file & 3 SRT files in project folder, close editor, and return
   const handleSave = async () => {
+    if (!subtitles || subtitles.length === 0) {
+      setToastMsg(isAr ? 'لا توجد أسطر ترجمة للحفظ.' : 'No subtitle lines to save.');
+      setTimeout(() => setToastMsg(null), 2500);
+      return;
+    }
     setIsSaving(true);
     try {
       const res = await fetch(`/api/project/${project.id}/save`, {
@@ -1342,6 +1380,8 @@ export default function SubtitleWorkspace({ initialProject, onSaveAndClose, onAd
 
                     {/* Arabic Localized Approved Button with PURE WHITE CIRCLE ICON */}
                     <button
+                      type="button"
+                      title={sub.approved ? (isAr ? 'انقر لإلغاء الاعتماد' : 'Click to unapprove') : (isAr ? 'انقر للاعتماد' : 'Click to approve')}
                       onClick={() => handleToggleApproved(sub.id)}
                       className={`inline-flex items-center space-x-1.5 rtl:space-x-reverse px-4 py-1.5 rounded-full text-xs font-black transition shadow-md wizard-white-text ${
                         sub.approved
