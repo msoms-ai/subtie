@@ -12,7 +12,7 @@ import RulesModal from './components/Modals/RulesModal.jsx';
 
 import AuthModal from './components/Auth/AuthModal.jsx';
 import UserProfileModal from './components/Profile/UserProfileModal.jsx';
-import AdminUserConsoleModal from './components/Admin/AdminUserConsoleModal.jsx';
+const AdminUserConsoleModal = lazy(() => import('./components/Admin/AdminUserConsoleModal.jsx'));
 const AdminLayout = lazy(() => import('./components/Admin/AdminLayout.jsx'));
 import AssignAuditorModal from './components/Projects/AssignAuditorModal.jsx';
 import ActivitiesModal from './components/Activities/ActivitiesModal.jsx';
@@ -686,12 +686,16 @@ export default function App() {
         onChangeLang={toggleLang}
       />
 
-      <AdminUserConsoleModal
-        isOpen={isAdminConsoleOpen}
-        onClose={() => setIsAdminConsoleOpen(false)}
-        currentUser={user}
-        lang={lang}
-      />
+      {user?.role === 'Admin' && isAdminConsoleOpen && (
+        <Suspense fallback={null}>
+          <AdminUserConsoleModal
+            isOpen={isAdminConsoleOpen}
+            onClose={() => setIsAdminConsoleOpen(false)}
+            currentUser={user}
+            lang={lang}
+          />
+        </Suspense>
+      )}
 
       <AssignAuditorModal
         isOpen={!!assignAuditorProject}
