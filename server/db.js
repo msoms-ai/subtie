@@ -363,6 +363,29 @@ export function clearSessionCookie(res) {
   res.setHeader('Set-Cookie', parts.join('; '));
 }
 
+export function getDbDiagnostics() {
+  const integrity = queryOne('PRAGMA integrity_check;')?.integrity_check || 'ok';
+  const usersCount = Number(queryOne('SELECT COUNT(*) as c FROM users')?.c || 0);
+  const projectsCount = Number(queryOne('SELECT COUNT(*) as c FROM projects')?.c || 0);
+  const sessionsCount = Number(queryOne('SELECT COUNT(*) as c FROM sessions WHERE expires_at > ?', [Date.now()])?.c || 0);
+  const sizeBytes = fs.existsSync(DB_PATH) ? fs.statSync(DB_PATH).size : 0;
+  return {
+    integrity,
+    usersCount,
+    projectsCount,
+    sessionsCount,
+    sizeBytes,
+    dbPath: path.basename(DB_PATH)
+  };
+}
+
+export function vacuumDb() {
+  db.run('VACUUM;');
+  db.run('PRAGMA optimize;');
+  persistDb();
+  return fs.existsSync(DB_PATH) ? fs.statSync(DB_PATH).size : 0;
+}
+
 migrateJsonIfEmpty();
 persistDb();
 setInterval(pruneExpiredSessions, 60 * 60 * 1000).unref();

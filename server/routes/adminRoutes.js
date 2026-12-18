@@ -12,7 +12,17 @@ import geminiPool from '../services/geminiPool.js';
 import cloudStorage from '../services/storage.js';
 import torrentService from '../services/torrentService.js';
 import orphanService from '../services/orphanService.js';
-import { readUsers, writeUsers, readProjects, writeProjects, readSettings as readDbSettings } from '../db.js';
+import { logSystemEvent } from '../services/logService.js';
+import {
+  readUsers,
+  writeUsers,
+  readProjects,
+  writeProjects,
+  readSettings as readDbSettings,
+  writeSettings as writeDbSettings,
+  getDbDiagnostics,
+  vacuumDb
+} from '../db.js';
 
 const execAsync = promisify(exec);
 const __filename = fileURLToPath(import.meta.url);
@@ -515,7 +525,9 @@ router.put('/users/:id', (req, res) => {
     users[id].updatedAt = new Date().toISOString();
 
     writeUsers(users);
-    res.json({ success: true, user: users[id] });
+    logSystemEvent('info', 'admin_user_update', `Admin updated user ${id}`, { role: users[id].role, isBanned: Boolean(users[id].isBanned) });
+    const { passwordHash, verificationCode, passwordResetCode, newEmailOtp, ...safeUser } = users[id];
+    res.json({ success: true, user: safeUser });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -537,6 +549,7 @@ router.post(['/users/:id/credit', '/users/:id/credits'], (req, res) => {
     users[id].minuteBalance = Math.max(0, current + num);
     users[id].updatedAt = new Date().toISOString();
     writeUsers(users);
+    logSystemEvent('info', 'admin_user_credit', `Adjusted balance for user ${id} by ${num} mins`, { reason: req.body.reason || '' });
 
     res.json({ success: true, minuteBalance: users[id].minuteBalance, adjustedBy: num, reason: req.body.reason });
   } catch (err) {
@@ -552,8 +565,10 @@ router.delete('/users/:id', (req, res) => {
     if (users[id].role === 'Admin' && Object.values(users).filter(u => u.role === 'Admin').length <= 1) {
       return res.status(400).json({ error: 'Cannot delete the sole Administrator account' });
     }
+    const deletedEmail = users[id].email;
     delete users[id];
     writeUsers(users);
+    logSystemEvent('warn', 'admin_user_delete', `Admin deleted user ${id} (${deletedEmail})`);
     res.json({ success: true, message: `User ${id} deleted successfully` });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -789,19 +804,16 @@ router.get('/diagnostics', async (req, res) => {
       }
     } catch (_) {}
 
-    // 4. SQLite metrics
+    // 4. SQLite metrics (directly via sql.js in-process DB)
     let sqliteMetrics = { integrity: 'unknown', projectsCount: 0, subtitlesCount: 0 };
     try {
-      if (fs.existsSync(SQLITE_FILE)) {
-        const { stdout: qOut } = await execAsync(`sqlite3 "${SQLITE_FILE}" "PRAGMA integrity_check; SELECT count(*) FROM projects; SELECT count(*) FROM subtitles;"`);
-        const qLines = qOut.trim().split('\n');
-        sqliteMetrics = {
-          integrity: qLines[0] || 'ok',
-          projectsCount: Number(qLines[1]) || 0,
-          subtitlesCount: Number(qLines[2]) || 0,
-          sizeBytes: fs.statSync(SQLITE_FILE).size
-        };
-      }
+      const diag = getDbDiagnostics();
+      const projectsMap = readProjects();
+      const subtitlesCount = Object.values(projectsMap).reduce((sum, p) => sum + (Array.isArray(p.subtitles) ? p.subtitles.length : 0), 0);
+      sqliteMetrics = {
+        ...diag,
+        subtitlesCount
+      };
     } catch (e) {
       sqliteMetrics.error = e.message;
     }
@@ -833,10 +845,8 @@ router.post('/diagnostics/pm2/:name/restart', async (req, res) => {
 
 router.post('/diagnostics/sqlite/vacuum', async (req, res) => {
   try {
-    if (!fs.existsSync(SQLITE_FILE)) return res.status(404).json({ error: 'SQLite file not found' });
-    const { stdout } = await execAsync(`sqlite3 "${SQLITE_FILE}" "VACUUM; PRAGMA optimize;"`);
-    const size = fs.statSync(SQLITE_FILE).size;
-    res.json({ success: true, message: 'SQLite database vacuumed and optimized', newSizeBytes: size });
+    const newSizeBytes = vacuumDb();
+    res.json({ success: true, message: 'SQLite database vacuumed and optimized', newSizeBytes });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -848,7 +858,15 @@ router.post('/diagnostics/sqlite/vacuum', async (req, res) => {
 router.get('/settings', (req, res) => {
   try {
     const s = readSettings();
-    res.json({ success: true, settings: s });
+    const { geminiApiKey, ...safeSettings } = s;
+    res.json({
+      success: true,
+      settings: {
+        ...safeSettings,
+        hasGeminiKey: Boolean(geminiApiKey),
+        geminiApiKey: ''
+      }
+    });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -857,9 +875,19 @@ router.get('/settings', (req, res) => {
 router.put('/settings', (req, res) => {
   try {
     const current = readSettings();
-    const updated = { ...current, ...req.body };
-    writeSettings(updated);
-    res.json({ success: true, settings: updated, message: 'Settings saved successfully' });
+    const incoming = { ...req.body };
+    if (incoming.geminiApiKey === '' || incoming.geminiApiKey === undefined) {
+      delete incoming.geminiApiKey;
+    }
+    delete incoming.hasGeminiKey;
+    const updated = { ...current, ...incoming };
+    writeDbSettings(updated);
+    const { geminiApiKey, ...safeSettings } = updated;
+    res.json({
+      success: true,
+      settings: { ...safeSettings, hasGeminiKey: Boolean(geminiApiKey), geminiApiKey: '' },
+      message: 'Settings saved successfully'
+    });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

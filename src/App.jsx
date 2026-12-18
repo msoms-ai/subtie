@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, Suspense, lazy } from 'react';
 import Header from './components/Header.jsx';
 import Footer from './components/Footer.jsx';
 import LandingHero from './components/LandingHero.jsx';
@@ -13,7 +13,7 @@ import RulesModal from './components/Modals/RulesModal.jsx';
 import AuthModal from './components/Auth/AuthModal.jsx';
 import UserProfileModal from './components/Profile/UserProfileModal.jsx';
 import AdminUserConsoleModal from './components/Admin/AdminUserConsoleModal.jsx';
-import AdminLayout from './components/Admin/AdminLayout.jsx';
+const AdminLayout = lazy(() => import('./components/Admin/AdminLayout.jsx'));
 import AssignAuditorModal from './components/Projects/AssignAuditorModal.jsx';
 import ActivitiesModal from './components/Activities/ActivitiesModal.jsx';
 import { RefreshCw, CheckCircle2, XCircle, AlertCircle, Loader2, Sparkles, X } from 'lucide-react';
@@ -502,17 +502,23 @@ export default function App() {
   const isAr = lang === 'ar';
   if (view === 'admin' && user?.role === 'Admin') {
     return (
-      <AdminLayout
-        user={user}
-        onExit={() => {
-          window.history.pushState({ view: 'landing' }, '', window.location.pathname);
-          setView('landing');
-        }}
-        lang={lang}
-        theme={theme}
-        onToggleLang={toggleLang}
-        onToggleTheme={toggleTheme}
-      />
+      <Suspense fallback={
+        <div className="min-h-screen bg-slate-950 flex items-center justify-center text-purple-300 font-bold">
+          {isAr ? 'جاري تحميل لوحة الإدارة...' : 'Loading Admin Operations Center...'}
+        </div>
+      }>
+        <AdminLayout
+          user={user}
+          onExit={() => {
+            window.history.pushState({ view: 'landing' }, '', window.location.pathname);
+            setView('landing');
+          }}
+          lang={lang}
+          theme={theme}
+          onToggleLang={toggleLang}
+          onToggleTheme={toggleTheme}
+        />
+      </Suspense>
     );
   }
 
