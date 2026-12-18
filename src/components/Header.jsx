@@ -88,12 +88,12 @@ export default function Header({
             {isLight ? (
               <>
                 <Moon className="w-4 h-4 text-yellow-300 fill-yellow-300" />
-                <span className="hidden md:inline text-white font-extrabold">{isAr ? 'داكن' : 'Dark'}</span>
+                <span className="hidden xl:inline text-white font-extrabold">{isAr ? 'داكن' : 'Dark'}</span>
               </>
             ) : (
               <>
                 <Sun className="w-4 h-4 text-amber-400 fill-amber-400" />
-                <span className="hidden md:inline text-purple-200 font-extrabold">{isAr ? 'مضيء' : 'Light'}</span>
+                <span className="hidden xl:inline text-purple-200 font-extrabold">{isAr ? 'مضيء' : 'Light'}</span>
               </>
             )}
           </button>
@@ -118,7 +118,7 @@ export default function Header({
               title={isAr ? 'المهام والنشاطات الجارية' : 'Ongoing Tasks & Activities'}
             >
               <Activity className={`w-4 h-4 text-pink-400 theme-light:text-purple-700 shrink-0 ${activeActivitiesCount > 0 ? 'animate-pulse' : ''}`} />
-              <span className="hidden sm:inline">{isAr ? 'النشاطات' : 'Activities'}</span>
+              <span className="hidden xl:inline">{isAr ? 'النشاطات' : 'Activities'}</span>
               {activeActivitiesCount > 0 && (
                 <span className="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-black text-white bg-emerald-500 border border-emerald-300/40 shadow-sm shrink-0 animate-pulse">
                   {activeActivitiesCount}
@@ -134,7 +134,7 @@ export default function Header({
               className="flex items-center space-x-1.5 sm:space-x-2 rtl:space-x-reverse text-[10px] sm:text-xs font-black text-white bg-gradient-to-r from-purple-600 via-pink-600 to-indigo-600 hover:opacity-95 px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-xl transition-all shadow-md shadow-purple-500/20 hover:scale-[1.02]"
             >
               <FolderKanban className="w-4 h-4 text-pink-200 shrink-0" />
-              <span className="hidden sm:inline">{isAr ? 'مشاريعي' : 'My Projects'}</span>
+              <span className="hidden lg:inline">{isAr ? 'مشاريعي' : 'My Projects'}</span>
               {unreadProjectsCount > 0 && (
                 <span
                   title={isAr ? `لديك ${unreadProjectsCount} مشروع جاهز جديد!` : `You have ${unreadProjectsCount} new completed project(s)!`}
@@ -154,7 +154,7 @@ export default function Header({
               title={isAr ? 'لوحة تحكم المدير ومراقبة النظام' : 'Admin Operations Center'}
             >
               <ShieldCheck className="w-4 h-4 text-rose-300 shrink-0" />
-              <span className="hidden md:inline">{isAr ? 'لوحة المدير' : 'Admin Center'}</span>
+              <span className="hidden xl:inline">{isAr ? 'لوحة المدير' : 'Admin Center'}</span>
             </button>
           )}
 

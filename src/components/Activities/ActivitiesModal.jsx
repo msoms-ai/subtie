@@ -67,11 +67,15 @@ export default function ActivitiesModal({
     try {
       const res = await fetch(`/api/activities/${id}/cancel`, {
         method: 'POST',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
           'x-user-id': user?.id
         }
       });
+      if (res.ok) {
+        await fetchActivities();
+      }
       if (res.ok) {
         fetchActivities();
       }

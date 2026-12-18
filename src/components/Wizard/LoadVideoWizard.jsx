@@ -1429,10 +1429,46 @@ export default function LoadVideoWizard({ user, onCompleteProcess, onCancel, lan
             </div>
           </div>
 
-          <div className="pt-4">
+          {/* T4: Cost & Balance Confirmation Before Transcription */}
+          {(() => {
+            const estimatedMins = Math.max(1, Math.ceil((Number(videoDurationSecs) || 0) / 60));
+            const currentBal = Number(user?.minuteBalance ?? 0);
+            const resultingBal = Math.max(0, currentBal - estimatedMins);
+            const isAdminUnlimited = user?.role === 'Admin';
+            return (
+              <div className="max-w-md mx-auto rounded-2xl bg-amber-950/50 border border-amber-500/40 p-4 text-xs space-y-2 text-left rtl:text-right">
+                <div className="font-black text-amber-300 text-sm text-center">
+                  {isAr ? 'تأكيد تكلفة المعالجة بالذكاء الاصطناعي' : 'Transcription Cost Confirmation'}
+                </div>
+                <div className="flex justify-between text-slate-200 font-bold">
+                  <span>{isAr ? 'مدة الفيديو:' : 'Video Duration:'}</span>
+                  <span className="font-mono">{videoDuration}</span>
+                </div>
+                <div className="flex justify-between text-amber-200 font-bold">
+                  <span>{isAr ? 'الخصم المتوقع (تقريب لأقرب دقيقة، بحد أدنى 1 دقيقة):' : 'Estimated Deduction (rounded up, min 1 min):'}</span>
+                  <span className="font-black">{isAdminUnlimited ? (isAr ? 'غير محدود (مدير)' : '0 Mins (Admin)') : `${estimatedMins} ${isAr ? 'دقيقة' : 'Min(s)'}`}</span>
+                </div>
+                {!isAdminUnlimited && (
+                  <div className="flex justify-between text-emerald-300 font-bold border-t border-amber-500/20 pt-2">
+                    <span>{isAr ? 'الرصيد (الحالي → المتبقي):' : 'Balance (Current → After):'}</span>
+                    <span className="font-black">{currentBal} → {resultingBal} {isAr ? 'دقيقة' : 'Mins'}</span>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+
+          <div className="pt-2 flex flex-wrap items-center justify-center gap-3">
+            <button
+              type="button"
+              onClick={onCancel}
+              className="px-6 py-3.5 rounded-2xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-sm transition"
+            >
+              {isAr ? 'إلغاء (بدون خصم)' : 'Cancel (No Charge)'}
+            </button>
             <button
               onClick={() => startAIProcessing()}
-              className="flex items-center space-x-2 rtl:space-x-reverse px-8 py-4 mx-auto rounded-2xl bg-gradient-to-r from-purple-700 via-pink-600 to-indigo-700 text-white font-black text-base shadow-xl shadow-purple-500/30 hover:scale-105 transition-all wizard-white-text border-2 border-purple-400"
+              className="flex items-center space-x-2 rtl:space-x-reverse px-8 py-4 rounded-2xl bg-gradient-to-r from-purple-700 via-pink-600 to-indigo-700 text-white font-black text-base shadow-xl shadow-purple-500/30 hover:scale-105 transition-all wizard-white-text border-2 border-purple-400"
             >
               <Cpu className="w-5 h-5 text-pink-200" />
               <span>{isAr ? 'المتابعة إلى تفريغ الصوت الياباني' : 'Proceed with Japanese Audio Transcribing'}</span>

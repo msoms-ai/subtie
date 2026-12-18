@@ -169,7 +169,7 @@ class TorrentService {
    */
   emitTelemetryUpdate(jobData) {
     const { projectId, videoFile, torrent } = jobData;
-    const currentPeers = torrent?.numPeers || jobData.numPeers || 0;
+    const connectedWires = torrent?.wires ? torrent.wires.length : 0;
 
     if (!torrent || jobData.status === 'fetching_metadata') {
       socketService.emitProgress(projectId, {
@@ -178,18 +178,18 @@ class TorrentService {
         downloadSpeed: '0.00',
         downloadedMb: '0.0',
         totalMb: '...',
-        numPeers: currentPeers,
+        numPeers: connectedWires,
         numSeeds: 0,
         eta: '--',
-        message: currentPeers > 0
-          ? `جاري الاتصال بالسرب وفحص المحتوى (${currentPeers} متصلين)...`
-          : 'Connecting to BitTorrent swarm and discovering seeds...',
+        message: connectedWires > 0
+          ? `جاري الاتصال بالسرب وفحص المحتوى (${connectedWires} متصلين)...`
+          : 'Waiting for peers / metadata...',
         status: 'fetching_metadata',
       });
       return;
     }
 
-    const numPeers = torrent.numPeers || 0;
+    const numPeers = connectedWires;
     jobData.numPeers = numPeers;
 
     // Track zero-seeds stall watchdog

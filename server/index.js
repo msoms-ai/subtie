@@ -56,7 +56,12 @@ import paymentService, {
 import os from 'os';
 import { logSystemEvent, readSystemLogs, clearSystemLogs } from './services/logService.js';
 import { readNewsletters, writeNewsletters, generateNewsletterWithAI } from './services/newsletterService.js';
-import { execFile } from 'child_process';
+import { execFile, execSync } from 'child_process';
+
+let APP_BUILD_VERSION = 'Subtie_Enhanced_Dec_2026';
+try {
+  APP_BUILD_VERSION = execSync('git rev-parse --short HEAD', { cwd: path.join(__dirname, '..'), encoding: 'utf8' }).trim() || APP_BUILD_VERSION;
+} catch (_) {}
 
 // Set ffmpeg binary path from installer with system fallback & executable verification
 let resolvedFfmpegPath = ffmpegInstaller?.path;
@@ -86,6 +91,12 @@ app.use(cors({
   allowedHeaders: ['Content-Type', 'Authorization', 'x-user-id', 'X-User-Id', 'Accept']
 }));
 app.options(/(.*)/, cors());
+app.use((req, res, next) => {
+  if (process.env.NODE_ENV === 'production' && req.headers['x-forwarded-proto'] === 'http' && req.headers.host) {
+    return res.redirect(301, `https://${req.headers.host}${req.originalUrl}`);
+  }
+  next();
+});
 app.use(express.json({ limit: '100mb' }));
 
 // Ensure directories exist
@@ -128,6 +139,8 @@ app.get('/api/health', (req, res) => {
   const mem = process.memoryUsage();
   res.json({
     status: 'ok',
+    version: APP_BUILD_VERSION,
+    branch: 'Subtie_Enhanced_Dec_2026',
     pid: process.pid,
     uptime: process.uptime(),
     timestamp: Date.now(),
@@ -3754,9 +3767,13 @@ app.post('/api/torrent/:id/cancel', (req, res) => {
 
   const cancelled = torrentService.cancelJob(req.params.id);
   if (projects[req.params.id]) {
-    projects[req.params.id].status = 'cancelled';
-    projects[req.params.id].processingStatus = 'Torrent cancelled by user';
-    projects[req.params.id].updatedAt = new Date().toISOString();
+    if (projects[req.params.id].status === 'downloading_torrent' && !projects[req.params.id].videoUrl) {
+      delete projects[req.params.id];
+    } else {
+      projects[req.params.id].status = 'cancelled';
+      projects[req.params.id].processingStatus = 'Torrent cancelled by user';
+      projects[req.params.id].updatedAt = new Date().toISOString();
+    }
     writeProjects(projects);
   }
   res.json({ success: true, cancelled });
@@ -3912,9 +3929,13 @@ app.post('/api/activities/:id/cancel', (req, res) => {
   activeProcessingSet.delete(id);
 
   if (project) {
-    project.status = 'cancelled';
-    project.processingStatus = 'Cancelled by user';
-    project.updatedAt = new Date().toISOString();
+    if (project.status === 'downloading_torrent' && !project.videoUrl) {
+      delete projects[id];
+    } else {
+      project.status = 'cancelled';
+      project.processingStatus = 'Cancelled by user';
+      project.updatedAt = new Date().toISOString();
+    }
     writeProjects(projects);
   }
 
@@ -5161,12 +5182,18 @@ if (fs.existsSync(distPath)) {
   app.use('/api', (req, res) => {
     res.status(404).json({ error: 'API endpoint not found' });
   });
-  // SPA Fallback with real 404 HTTP status for unknown client paths
+  // SPA Fallback with real 404/403 HTTP status and no-store on index.html
   const KNOWN_SPA_PATHS = new Set(['/', '/index.html', '/pricing', '/projects', '/wizard', '/editor', '/admin']);
   app.get(/(.*)/, (req, res, next) => {
     if (!req.path.startsWith('/api') && !req.path.startsWith('/uploads')) {
       const normalized = req.path.replace(/\/+$/, '') || '/';
-      const statusCode = KNOWN_SPA_PATHS.has(normalized) ? 200 : 404;
+      let statusCode = KNOWN_SPA_PATHS.has(normalized) ? 200 : 404;
+      if (normalized === '/admin') {
+        const uid = resolveAuthenticatedUserId(req);
+        const u = uid ? readUsers()[uid] : null;
+        if (!u || u.role !== 'Admin') statusCode = 403;
+      }
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
       res.status(statusCode).sendFile(path.join(distPath, 'index.html'));
     } else {
       next();

@@ -10,15 +10,20 @@ export default function ReSubtitleModal({ isOpen, onClose, project, videoDuratio
 
   useEffect(() => {
     if (!isOpen || !project?.subtitles) return;
-    
+
+    const maxSubEnd = (project.subtitles || []).reduce((m, s) => Math.max(m, Number(s.endSeconds || 0)), 0);
+    const effectiveDuration = Number(videoDurationSeconds) > 0
+      ? Number(videoDurationSeconds)
+      : (Number(project?.duration) > 0 ? Number(project.duration) : maxSubEnd);
+
     const chunkDuration = 120;
-    const totalChunks = Math.max(1, Math.ceil(videoDurationSeconds / chunkDuration));
+    const totalChunks = Math.max(1, Math.ceil((effectiveDuration || 1) / chunkDuration));
     
     let generatedChunks = [];
     for (let i = 0; i < totalChunks; i++) {
       const start = i * chunkDuration;
-      const end = videoDurationSeconds > 0
-        ? Math.min((i + 1) * chunkDuration, Math.ceil(videoDurationSeconds))
+      const end = effectiveDuration > 0
+        ? Math.min((i + 1) * chunkDuration, Math.ceil(effectiveDuration))
         : (i + 1) * chunkDuration;
       
       const chunkSubs = project.subtitles.filter(s => (s.startSeconds >= start && s.startSeconds < end));

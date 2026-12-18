@@ -22,11 +22,14 @@ export default function App() {
   const [view, setView] = useState(() => {
     try {
       const p = (window.location.pathname || '/').replace(/\/+$/, '') || '/';
-      const known = new Set(['/', '/index.html', '/pricing', '/projects', '/wizard', '/editor', '/admin']);
+      if (p === '/admin') {
+        return user?.role === 'Admin' ? 'admin' : 'forbidden';
+      }
+      const known = new Set(['/', '/index.html', '/pricing', '/projects', '/wizard', '/editor']);
       if (!known.has(p)) return 'not_found';
     } catch (e) {}
     return 'landing';
-  }); // 'landing', 'projects', 'wizard', 'editor', 'pricing', 'admin', 'not_found'
+  }); // 'landing', 'projects', 'wizard', 'editor', 'pricing', 'admin', 'not_found', 'forbidden'
   const [currentProject, setCurrentProject] = useState(null);
 
   // Authenticated user state
@@ -580,6 +583,27 @@ export default function App() {
 
       {/* Main Content Views */}
       <main className="flex-grow">
+        {view === 'forbidden' && (
+          <div className="max-w-xl mx-auto px-6 py-24 text-center space-y-5">
+            <div className="text-7xl font-black bg-gradient-to-r from-rose-500 via-pink-500 to-purple-500 bg-clip-text text-transparent">403</div>
+            <h2 className="text-2xl sm:text-3xl font-black text-white theme-light:text-slate-950">
+              {isAr ? 'غير مصرح بالوصول' : 'Access Denied'}
+            </h2>
+            <p className="text-sm text-slate-300 theme-light:text-slate-700 font-bold">
+              {isAr
+                ? 'هذه الصفحة مخصصة لمديري النظام فقط.'
+                : 'This page is restricted to platform administrators only.'}
+            </p>
+            <button
+              type="button"
+              onClick={handleGoHome}
+              className="px-6 py-3 rounded-2xl bg-gradient-to-r from-purple-600 via-pink-600 to-indigo-600 text-white font-black text-sm shadow-lg hover:scale-105 transition wizard-white-text"
+            >
+              {isAr ? 'العودة إلى الصفحة الرئيسية' : 'Back to Home'}
+            </button>
+          </div>
+        )}
+
         {view === 'not_found' && (
           <div className="max-w-xl mx-auto px-6 py-24 text-center space-y-5">
             <div className="text-7xl font-black bg-gradient-to-r from-purple-400 via-pink-500 to-indigo-400 bg-clip-text text-transparent">404</div>

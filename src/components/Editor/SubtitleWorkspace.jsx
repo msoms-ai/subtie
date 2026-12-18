@@ -142,13 +142,19 @@ export default function SubtitleWorkspace({ initialProject, onSaveAndClose, onAd
     const rawStart = String(draft?.startTime !== undefined ? draft.startTime : (sub.startTime ?? '')).trim();
     const rawEnd = String(draft?.endTime !== undefined ? draft.endTime : (sub.endTime ?? '')).trim();
 
+    const showTimingError = (msg) => {
+      setToastMsg(`⚠️ ${msg}`);
+      setTimeout(() => setToastMsg(null), 4000);
+      try { alert(msg); } catch (_) {}
+    };
+
     if (!rawStart || !rawEnd) {
-      alert(isAr ? 'يرجى إدخال وقت البداية والنهاية معاً.' : 'Both start time and end time are required.');
+      showTimingError(isAr ? 'يرجى إدخال وقت البداية والنهاية معاً.' : 'Both start time and end time are required.');
       return;
     }
 
     if (rawStart.includes('-') || rawEnd.includes('-')) {
-      alert(isAr ? 'لا يمكن أن يكون التوقيت قيمة سالبة.' : 'Timestamps cannot be negative.');
+      showTimingError(isAr ? 'لا يمكن أن يكون التوقيت قيمة سالبة.' : 'Timestamps cannot be negative.');
       return;
     }
 
@@ -159,17 +165,17 @@ export default function SubtitleWorkspace({ initialProject, onSaveAndClose, onAd
     const endSec = parseTimestampToSeconds(cleanEnd);
 
     if (Number.isNaN(startSec) || Number.isNaN(endSec)) {
-      alert(isAr ? 'صيغة التوقيت غير صالحة.' : 'Invalid timestamp format.');
+      showTimingError(isAr ? 'صيغة التوقيت غير صالحة.' : 'Invalid timestamp format.');
       return;
     }
 
     if (endSec <= startSec) {
-      alert(isAr ? 'يجب أن يكون وقت النهاية أكبر من وقت البداية.' : 'End time must be strictly greater than start time.');
+      showTimingError(isAr ? 'يجب أن يكون وقت النهاية أكبر من وقت البداية.' : 'End time must be strictly greater than start time.');
       return;
     }
 
     if (videoDurationSeconds > 0 && endSec > videoDurationSeconds + 0.05) {
-      alert(
+      showTimingError(
         isAr
           ? `لا يمكن أن يتجاوز وقت النهاية مدة الفيديو (${formatSecondsToTimestamp(videoDurationSeconds)}).`
           : `End time cannot exceed video duration (${formatSecondsToTimestamp(videoDurationSeconds)}).`
@@ -932,7 +938,15 @@ export default function SubtitleWorkspace({ initialProject, onSaveAndClose, onAd
           
           {/* Export */}
           <button
-            onClick={() => setShowExportModal(true)}
+            type="button"
+            onClick={() => {
+              if (!subtitles || subtitles.length === 0) {
+                setToastMsg(isAr ? 'لا توجد أسطر ترجمة لتصديرها بعد.' : 'No subtitle lines yet to export.');
+                setTimeout(() => setToastMsg(null), 3000);
+                return;
+              }
+              setShowExportModal(true);
+            }}
             className="flex items-center justify-center p-2.5 sm:px-4 sm:py-2.5 rounded-xl bg-slate-800 theme-light:bg-slate-700 border border-slate-600 theme-light:border-slate-500 text-white font-black text-xs sm:text-sm shadow-md transition hover:bg-slate-700 hover:scale-105"
             title={isAr ? 'تصدير الملفات' : 'Export'}
           >
