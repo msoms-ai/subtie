@@ -746,7 +746,7 @@ app.post('/api/auth/register', authRegisterLimiter, async (req, res) => {
       verificationExpiry: Date.now() + OTP_EXPIRY_MS,
       verificationAttempts: 0,
       avatarUrl: '',
-      minuteBalance: 35, // 35 minutes free tier for new users
+      minuteBalance: Math.max(0, Number(readSettings().freeTierMinutes ?? 35)), // Configurable free tier minutes
       hasPurchased: false, // Tracks if user ever made a top-up
       createdAt: new Date().toISOString(),
       subscriptions: { updates: false, newsletter: false, notifications: false },
@@ -1693,6 +1693,25 @@ app.delete('/api/admin/users/:id', (req, res) => {
 // ====================================================
 // SYSTEM SETTINGS ENDPOINTS
 // ====================================================
+app.get('/api/settings/public', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  const s = readSettings();
+  res.json({
+    success: true,
+    maintenanceMode: Boolean(s.maintenanceMode),
+    maintenanceMessageAr: s.maintenanceMessageAr || 'المنصة في وضع الصيانة المؤقتة. يرجى المحاولة لاحقاً.',
+    maintenanceMessageEn: s.maintenanceMessageEn || 'Platform is temporarily in maintenance mode. Please try again later.',
+    announcementEnabled: Boolean(s.announcementEnabled),
+    announcementAr: s.announcementAr || '',
+    announcementEn: s.announcementEn || ''
+  });
+});
+
+function isMaintenanceBlocked(user) {
+  if (user?.role === 'Admin') return false;
+  return Boolean(readSettings().maintenanceMode);
+}
+
 app.get('/api/settings', (req, res) => {
   const settings = readSettings();
   res.json({ success: true, settings });
@@ -1819,6 +1838,14 @@ app.post('/api/upload', upload.single('video'), (req, res) => {
       try { fs.unlinkSync(req.file.path); } catch (_) {}
     }
     return res.status(401).json({ error: 'Authentication required to upload media.' });
+  }
+
+  if (isMaintenanceBlocked(ownerUser)) {
+    if (req.file?.path && fs.existsSync(req.file.path)) {
+      try { fs.unlinkSync(req.file.path); } catch (_) {}
+    }
+    const s = readSettings();
+    return res.status(503).json({ error: s.maintenanceMessageEn || 'Platform is in maintenance mode.' });
   }
 
   if (!req.file) {
@@ -2924,6 +2951,13 @@ app.post('/api/process', async (req, res) => {
     return res.status(404).json({ error: `Project not found: ${projectId}` });
   }
 
+  const reqUserId = resolveAuthenticatedUserId(req);
+  const reqUsers = readUsers();
+  if (isMaintenanceBlocked(reqUsers[reqUserId])) {
+    const s = readSettings();
+    return res.status(503).json({ error: s.maintenanceMessageEn || 'Platform is in maintenance mode.' });
+  }
+
   // If already completed, return cached result immediately
   if (project.processingProgress === 100 && Array.isArray(project.subtitles) && project.subtitles.length > 0) {
     return res.json({
@@ -3516,6 +3550,14 @@ app.post('/api/torrent/ingest', torrentUpload.single('torrentFile'), async (req,
         try { fs.unlinkSync(req.file.path); } catch (_) {}
       }
       return res.status(401).json({ error: 'Authentication required to ingest torrents.' });
+    }
+
+    if (isMaintenanceBlocked(ownerUser)) {
+      if (req.file?.path && fs.existsSync(req.file.path)) {
+        try { fs.unlinkSync(req.file.path); } catch (_) {}
+      }
+      const s = readSettings();
+      return res.status(503).json({ error: s.maintenanceMessageEn || 'Platform is in maintenance mode.' });
     }
 
     const cleanupTorrentFile = () => {

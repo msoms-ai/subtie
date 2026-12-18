@@ -65,6 +65,26 @@ export default function DiagnosticsModule({ user, lang = 'en' }) {
     }
   };
 
+  const handleDownloadBackup = async () => {
+    try {
+      const res = await fetch('/api/admin/diagnostics/sqlite/backup', {
+        credentials: 'include',
+        headers: { 'x-user-id': user?.id || '' }
+      });
+      if (!res.ok) throw new Error('Backup download failed');
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `subtie-backup-${new Date().toISOString().slice(0, 10)}.db`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      showToast('SQLite database backup downloaded');
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  };
+
   const handleVacuumSqlite = async () => {
     if (!window.confirm('Run SQLite VACUUM operation? This defragments database pages and reclaims disk space.')) return;
     setVacuuming(true);
@@ -269,14 +289,24 @@ export default function DiagnosticsModule({ user, lang = 'en' }) {
             </div>
           </div>
 
-          <button
-            onClick={handleVacuumSqlite}
-            disabled={vacuuming}
-            className="px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold transition flex items-center gap-1.5 shadow-md shadow-amber-600/30"
-          >
-            <Database className={`w-3.5 h-3.5 ${vacuuming ? 'animate-spin' : ''}`} />
-            <span>{vacuuming ? 'Vacuuming...' : 'Vacuum & Optimize DB'}</span>
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleDownloadBackup}
+              className="px-3 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-bold transition flex items-center gap-1.5 shadow-md"
+            >
+              <Database className="w-3.5 h-3.5" />
+              <span>Download Backup (.db)</span>
+            </button>
+            <button
+              onClick={handleVacuumSqlite}
+              disabled={vacuuming}
+              className="px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold transition flex items-center gap-1.5 shadow-md shadow-amber-600/30"
+            >
+              <Database className={`w-3.5 h-3.5 ${vacuuming ? 'animate-spin' : ''}`} />
+              <span>{vacuuming ? 'Vacuuming...' : 'Vacuum & Optimize DB'}</span>
+            </button>
+          </div>
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-xs font-mono">

@@ -247,6 +247,107 @@ export default function GlobalSettingsModule({ user, lang = 'en' }) {
           </div>
         </div>
 
+        {/* Section 3: Free Tier, Maintenance Mode & Global Announcement */}
+        <div className="p-6 rounded-2xl bg-slate-900/80 border border-amber-500/20 space-y-4 shadow-xl">
+          <h3 className="text-xs font-black uppercase tracking-wider text-amber-400">
+            Free Tier, Maintenance Mode &amp; Site Announcements
+          </h3>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+            <div>
+              <label className="text-[11px] font-black uppercase text-slate-400 block mb-1">
+                Free Signup Minutes
+              </label>
+              <input
+                type="number"
+                min="0"
+                max="1000"
+                value={settings.freeTierMinutes ?? 35}
+                onChange={(e) => setSettings({ ...settings, freeTierMinutes: Number(e.target.value) })}
+                className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white font-mono focus:outline-none focus:border-amber-500"
+              />
+            </div>
+
+            <div className="flex items-end pb-2">
+              <label className="flex items-center space-x-2.5 rtl:space-x-reverse cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(settings.maintenanceMode)}
+                  onChange={(e) => setSettings({ ...settings, maintenanceMode: e.target.checked })}
+                  className="w-4 h-4 rounded text-rose-600 focus:ring-0"
+                />
+                <span className="text-xs font-black text-rose-300">
+                  Enable Maintenance Mode (Blocks non-admin uploads &amp; AI jobs)
+                </span>
+              </label>
+            </div>
+          </div>
+
+          {settings.maintenanceMode && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+              <div>
+                <label className="text-[11px] font-black uppercase text-slate-400 block mb-1">Maintenance Message (EN)</label>
+                <input
+                  type="text"
+                  value={settings.maintenanceMessageEn || ''}
+                  onChange={(e) => setSettings({ ...settings, maintenanceMessageEn: e.target.value })}
+                  placeholder="Platform is temporarily in maintenance mode."
+                  className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-amber-500"
+                />
+              </div>
+              <div>
+                <label className="text-[11px] font-black uppercase text-slate-400 block mb-1">Maintenance Message (AR)</label>
+                <input
+                  type="text"
+                  dir="rtl"
+                  value={settings.maintenanceMessageAr || ''}
+                  onChange={(e) => setSettings({ ...settings, maintenanceMessageAr: e.target.value })}
+                  placeholder="المنصة في وضع الصيانة المؤقتة."
+                  className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-amber-500"
+                />
+              </div>
+            </div>
+          )}
+
+          <div className="pt-2 border-t border-slate-800 space-y-3">
+            <label className="flex items-center space-x-2.5 rtl:space-x-reverse cursor-pointer">
+              <input
+                type="checkbox"
+                checked={Boolean(settings.announcementEnabled)}
+                onChange={(e) => setSettings({ ...settings, announcementEnabled: e.target.checked })}
+                className="w-4 h-4 rounded text-purple-600 focus:ring-0"
+              />
+              <span className="text-xs font-bold text-white">Show Global Top Announcement Banner</span>
+            </label>
+
+            {settings.announcementEnabled && (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+                <div>
+                  <label className="text-[11px] font-black uppercase text-slate-400 block mb-1">Announcement (EN)</label>
+                  <input
+                    type="text"
+                    value={settings.announcementEn || ''}
+                    onChange={(e) => setSettings({ ...settings, announcementEn: e.target.value })}
+                    placeholder="Welcome to Subtie!"
+                    className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-purple-500"
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] font-black uppercase text-slate-400 block mb-1">Announcement (AR)</label>
+                  <input
+                    type="text"
+                    dir="rtl"
+                    value={settings.announcementAr || ''}
+                    onChange={(e) => setSettings({ ...settings, announcementAr: e.target.value })}
+                    placeholder="مرحباً بكم في منصة سابتاي!"
+                    className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-purple-500"
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+
         {/* Save Button */}
         <div className="flex justify-end">
           <button

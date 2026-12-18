@@ -314,6 +314,50 @@ export function deleteUserSessions(userId) {
   persistDb();
 }
 
+export function listActiveSessions() {
+  const now = Date.now();
+  const rows = queryAll(
+    `SELECT s.token_hash, s.user_id, s.expires_at, s.created_at, u.email, u.role, u.data
+     FROM sessions s
+     LEFT JOIN users u ON u.id = s.user_id
+     WHERE s.expires_at > ?
+     ORDER BY s.created_at DESC`,
+    [now]
+  );
+  return rows.map(r => {
+    let fullName = '';
+    try {
+      const parsed = r.data ? JSON.parse(r.data) : {};
+      fullName = `${parsed.firstName || ''} ${parsed.lastName || ''}`.trim();
+    } catch (_) {}
+    return {
+      sessionRef: String(r.token_hash || '').slice(0, 16),
+      userId: r.user_id,
+      email: r.email || 'Unknown',
+      fullName: fullName || r.email || r.user_id,
+      role: r.role || 'Translator',
+      createdAt: Number(r.created_at),
+      expiresAt: Number(r.expires_at)
+    };
+  });
+}
+
+export function revokeSessionByRef(sessionRef) {
+  if (!sessionRef || typeof sessionRef !== 'string' || sessionRef.length < 8) return false;
+  const rows = queryAll('SELECT token_hash FROM sessions WHERE token_hash LIKE ?', [`${sessionRef}%`]);
+  if (rows.length === 0) return false;
+  for (const row of rows) {
+    db.run('DELETE FROM sessions WHERE token_hash = ?', [row.token_hash]);
+  }
+  persistDb();
+  return true;
+}
+
+export function getDbBackupBuffer() {
+  persistDb();
+  return fs.existsSync(DB_PATH) ? fs.readFileSync(DB_PATH) : null;
+}
+
 export function pruneExpiredSessions() {
   const before = Number(queryOne('SELECT COUNT(*) as c FROM sessions WHERE expires_at < ?', [Date.now()])?.c || 0);
   if (before > 0) {

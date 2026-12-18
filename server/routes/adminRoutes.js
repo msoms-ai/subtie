@@ -11,8 +11,11 @@ import queueService, { subtitleQueue, redisConnection } from '../services/queue.
 import geminiPool from '../services/geminiPool.js';
 import cloudStorage from '../services/storage.js';
 import torrentService from '../services/torrentService.js';
+import bcrypt from 'bcryptjs';
+import crypto from 'crypto';
 import orphanService from '../services/orphanService.js';
-import { logSystemEvent } from '../services/logService.js';
+import { logSystemEvent, readSystemLogs, clearSystemLogs } from '../services/logService.js';
+import { recordAdminCreditTransaction } from '../services/paymentService.js';
 import {
   readUsers,
   writeUsers,
@@ -21,7 +24,11 @@ import {
   readSettings as readDbSettings,
   writeSettings as writeDbSettings,
   getDbDiagnostics,
-  vacuumDb
+  vacuumDb,
+  listActiveSessions,
+  revokeSessionByRef,
+  deleteUserSessions,
+  getDbBackupBuffer
 } from '../db.js';
 
 const execAsync = promisify(exec);
@@ -549,9 +556,84 @@ router.post(['/users/:id/credit', '/users/:id/credits'], (req, res) => {
     users[id].minuteBalance = Math.max(0, current + num);
     users[id].updatedAt = new Date().toISOString();
     writeUsers(users);
+    recordAdminCreditTransaction(id, num, req.body.reason || 'Admin adjustment');
     logSystemEvent('info', 'admin_user_credit', `Adjusted balance for user ${id} by ${num} mins`, { reason: req.body.reason || '' });
 
     res.json({ success: true, minuteBalance: users[id].minuteBalance, adjustedBy: num, reason: req.body.reason });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.post('/users', (req, res) => {
+  try {
+    const { email, password, firstName, lastName, role = 'Translator', minuteBalance = 35, isVerified = true } = req.body;
+    if (!email || !password || !firstName || typeof email !== 'string' || typeof password !== 'string') {
+      return res.status(400).json({ error: 'Email, password, and firstName are required.' });
+    }
+    if (!['Admin', 'Translator', 'Auditor'].includes(role)) {
+      return res.status(400).json({ error: 'Invalid role.' });
+    }
+    const cleanEmail = email.trim().toLowerCase();
+    const users = readUsers();
+    if (Object.values(users).some(u => (u.email || '').toLowerCase() === cleanEmail)) {
+      return res.status(400).json({ error: 'A user with this email already exists.' });
+    }
+    const userId = 'usr_' + Date.now() + '_' + crypto.randomBytes(4).toString('hex');
+    const passwordHash = bcrypt.hashSync(password, bcrypt.genSaltSync(10));
+    users[userId] = {
+      id: userId,
+      email: cleanEmail,
+      passwordHash,
+      firstName: String(firstName).trim(),
+      lastName: typeof lastName === 'string' ? lastName.trim() : '',
+      msomsUsername: '',
+      role,
+      isVerified: Boolean(isVerified),
+      avatarUrl: '',
+      minuteBalance: Math.max(0, Number(minuteBalance) || 0),
+      hasPurchased: false,
+      createdAt: new Date().toISOString(),
+      subscriptions: { updates: false, newsletter: false, notifications: false },
+      preferences: { defaultLanguage: 'ar', defaultTheme: 'dark' }
+    };
+    writeUsers(users);
+    logSystemEvent('info', 'admin_user_create', `Admin created user ${cleanEmail} (${role})`);
+    const { passwordHash: _ph, ...safeUser } = users[userId];
+    res.json({ success: true, user: safeUser });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.post('/users/:id/suspend', (req, res) => {
+  const { id } = req.params;
+  const { isSuspended } = req.body;
+  try {
+    const users = readUsers();
+    if (!users[id]) return res.status(404).json({ error: 'User not found' });
+    if (users[id].role === 'Admin' && isSuspended) {
+      return res.status(400).json({ error: 'Cannot suspend an Administrator account' });
+    }
+    users[id].isSuspended = Boolean(isSuspended);
+    users[id].updatedAt = new Date().toISOString();
+    writeUsers(users);
+    if (users[id].isSuspended) {
+      deleteUserSessions(id);
+    }
+    logSystemEvent('warn', 'admin_user_suspend', `Admin ${users[id].isSuspended ? 'suspended' : 'unsuspended'} user ${id}`);
+    res.json({ success: true, isSuspended: users[id].isSuspended });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.post('/users/:id/revoke-sessions', (req, res) => {
+  const { id } = req.params;
+  try {
+    deleteUserSessions(id);
+    logSystemEvent('info', 'admin_revoke_sessions', `Revoked all active sessions for user ${id}`);
+    res.json({ success: true, message: 'All active sessions revoked for user.' });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -812,6 +894,7 @@ router.get('/diagnostics', async (req, res) => {
       const subtitlesCount = Object.values(projectsMap).reduce((sum, p) => sum + (Array.isArray(p.subtitles) ? p.subtitles.length : 0), 0);
       sqliteMetrics = {
         ...diag,
+        sizeMb: (Number(diag.sizeBytes || 0) / (1024 * 1024)).toFixed(2),
         subtitlesCount
       };
     } catch (e) {
@@ -845,8 +928,128 @@ router.post('/diagnostics/pm2/:name/restart', async (req, res) => {
 
 router.post('/diagnostics/sqlite/vacuum', async (req, res) => {
   try {
+    const before = getDbDiagnostics().sizeBytes || 0;
     const newSizeBytes = vacuumDb();
-    res.json({ success: true, message: 'SQLite database vacuumed and optimized', newSizeBytes });
+    const freedBytes = Math.max(0, before - newSizeBytes);
+    res.json({ success: true, message: 'SQLite database vacuumed and optimized', newSizeBytes, freedBytes });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.get('/diagnostics/sqlite/backup', (req, res) => {
+  try {
+    const buf = getDbBackupBuffer();
+    if (!buf) return res.status(404).json({ error: 'Database file not found' });
+    const stamp = new Date().toISOString().slice(0, 10);
+    res.setHeader('Content-Type', 'application/octet-stream');
+    res.setHeader('Content-Disposition', `attachment; filename="subtie-backup-${stamp}.db"`);
+    res.send(buf);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// -------------------------------------------------------------
+// MODULE 12: SYSTEM LOGS & ACTIVE SESSIONS
+// -------------------------------------------------------------
+router.get('/logs', (req, res) => {
+  try {
+    const { level, search } = req.query;
+    let logs = readSystemLogs();
+    if (level && level !== 'all') {
+      logs = logs.filter(l => String(l.level || '').toLowerCase() === String(level).toLowerCase());
+    }
+    if (search && String(search).trim()) {
+      const q = String(search).trim().toLowerCase();
+      logs = logs.filter(l =>
+        String(l.message || '').toLowerCase().includes(q) ||
+        String(l.category || '').toLowerCase().includes(q)
+      );
+    }
+    res.json({ success: true, logs: logs.slice(0, 300), total: logs.length });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.delete('/logs', (req, res) => {
+  try {
+    clearSystemLogs();
+    logSystemEvent('info', 'admin_logs_clear', 'Admin cleared system logs');
+    res.json({ success: true, message: 'System logs cleared.' });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.get('/sessions', (req, res) => {
+  try {
+    const sessions = listActiveSessions();
+    res.json({ success: true, sessions, total: sessions.length });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.post('/sessions/:ref/revoke', (req, res) => {
+  try {
+    const ok = revokeSessionByRef(req.params.ref);
+    if (!ok) return res.status(404).json({ error: 'Session not found' });
+    logSystemEvent('info', 'admin_session_revoke', `Revoked session ${req.params.ref}`);
+    res.json({ success: true, message: 'Session revoked.' });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// -------------------------------------------------------------
+// MODULE 13: PAYMENTS, REVENUE & MINUTE TRANSACTIONS
+// -------------------------------------------------------------
+router.get('/transactions', (req, res) => {
+  try {
+    const txPath = path.join(DATA_DIR, 'transactions.json');
+    let txMap = {};
+    if (fs.existsSync(txPath)) {
+      txMap = JSON.parse(fs.readFileSync(txPath, 'utf8') || '{}');
+    }
+    const users = readUsers();
+    const list = Object.values(txMap)
+      .map(tx => {
+        const u = users[tx.userId];
+        return {
+          ...tx,
+          userEmail: u?.email || tx.userEmail || 'Unknown',
+          userName: u ? `${u.firstName || ''} ${u.lastName || ''}`.trim() : 'Unknown'
+        };
+      })
+      .sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
+
+    let totalRevenueAed = 0;
+    let totalMinutesSold = 0;
+    let completedCount = 0;
+    let pendingCount = 0;
+    for (const tx of list) {
+      if (tx.status === 'completed' || tx.status === 'paid' || tx.status === 'credited') {
+        completedCount++;
+        totalRevenueAed += Number(tx.amountAed || 0);
+        totalMinutesSold += Number(tx.minutes || 0);
+      } else if (tx.status === 'pending') {
+        pendingCount++;
+      }
+    }
+
+    res.json({
+      success: true,
+      summary: {
+        totalTransactions: list.length,
+        completedCount,
+        pendingCount,
+        totalRevenueAed: Number(totalRevenueAed.toFixed(2)),
+        totalMinutesSold
+      },
+      transactions: list
+    });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

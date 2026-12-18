@@ -69,6 +69,14 @@ export default function App() {
   const [preSelectedFolder, setPreSelectedFolder] = useState('');
   const [lastSelectedFolder, setLastSelectedFolder] = useState(null);
   const [paymentModalData, setPaymentModalData] = useState(null); // { status: 'verifying' | 'success' | 'canceled' | 'error', minutesAdded, newBalance, message }
+  const [publicBanner, setPublicBanner] = useState(null);
+
+  useEffect(() => {
+    fetch('/api/settings/public', { cache: 'no-store' })
+      .then(r => r.json())
+      .then(d => { if (d?.success) setPublicBanner(d); })
+      .catch(() => {});
+  }, []);
 
   // Sync fresh user profile (wallet balance, roles, permissions) from backend
   const refreshUserProfile = useCallback(async () => {
@@ -532,6 +540,18 @@ export default function App() {
       }`}
     >
       
+      {/* Global Maintenance / Announcement Banner */}
+      {publicBanner?.maintenanceMode && (
+        <div className="bg-amber-600 text-white text-xs font-black text-center px-4 py-2 shadow-md">
+          ⚠️ {isAr ? publicBanner.maintenanceMessageAr : publicBanner.maintenanceMessageEn}
+        </div>
+      )}
+      {!publicBanner?.maintenanceMode && publicBanner?.announcementEnabled && (isAr ? publicBanner.announcementAr : publicBanner.announcementEn) && (
+        <div className="bg-gradient-to-r from-purple-700 via-pink-600 to-indigo-700 text-white text-xs font-black text-center px-4 py-2 shadow-md">
+          📢 {isAr ? publicBanner.announcementAr : publicBanner.announcementEn}
+        </div>
+      )}
+
       {/* Header */}
       <Header
         onGoHome={handleGoHome}

@@ -2,7 +2,7 @@ import React, { useState, useEffect, Suspense, lazy } from 'react';
 import {
   Layers, Zap, ShieldCheck, Key, Users, Film, Folder,
   HardDrive, Trash2, Cpu, Settings, ArrowLeft, Globe,
-  Moon, Sun, Menu, X, Shield, PanelLeftClose, PanelLeftOpen, Loader2
+  Moon, Sun, Menu, X, Shield, PanelLeftClose, PanelLeftOpen, Loader2, FileWarning, CreditCard
 } from 'lucide-react';
 
 const IsometricDashboard = lazy(() => import('./IsometricDashboard'));
@@ -16,6 +16,8 @@ const StorageBrowserModule = lazy(() => import('./StorageBrowserModule'));
 const GarbageCollectorModule = lazy(() => import('./GarbageCollectorModule'));
 const DiagnosticsModule = lazy(() => import('./DiagnosticsModule'));
 const GlobalSettingsModule = lazy(() => import('./GlobalSettingsModule'));
+const LogsAndSessionsModule = lazy(() => import('./LogsAndSessionsModule'));
+const TransactionsModule = lazy(() => import('./TransactionsModule'));
 
 export default function AdminLayout({ user, onExit, lang = 'en', theme = 'dark', onToggleLang, onToggleTheme }) {
   const [activeTab, setActiveTab] = useState('dashboard');
@@ -69,6 +71,8 @@ export default function AdminLayout({ user, onExit, lang = 'en', theme = 'dark',
     { id: 'categories', labelEn: 'Series & Categories', labelAr: 'السلاسل والتصنيفات', icon: Folder, badge: null },
     { id: 'storage', labelEn: 'Storage & R2 Vault', labelAr: 'التخزين وخزنة R2', icon: HardDrive, badge: 'R2' },
     { id: 'garbage', labelEn: 'Garbage Collector', labelAr: 'تنظيف الملفات اليتيمة', icon: Trash2, badge: liveStats.orphanSizeLabel },
+    { id: 'logs', labelEn: 'Logs & Sessions', labelAr: 'السجلات والجلسات', icon: FileWarning, badge: null },
+    { id: 'transactions', labelEn: 'Payments & Ledger', labelAr: 'المدفوعات والإيرادات', icon: CreditCard, badge: null },
     { id: 'diagnostics', labelEn: 'Diagnostics & PM2', labelAr: 'التشخيص و PM2', icon: Cpu, badge: null },
     { id: 'settings', labelEn: 'Global Settings', labelAr: 'الإعدادات العامة', icon: Settings, badge: null }
   ];
@@ -274,6 +278,12 @@ export default function AdminLayout({ user, onExit, lang = 'en', theme = 'dark',
             )}
             {activeTab === 'garbage' && (
               <GarbageCollectorModule user={user} lang={lang} />
+            )}
+            {activeTab === 'logs' && (
+              <LogsAndSessionsModule user={user} lang={lang} />
+            )}
+            {activeTab === 'transactions' && (
+              <TransactionsModule user={user} lang={lang} />
             )}
             {activeTab === 'diagnostics' && (
               <DiagnosticsModule user={user} lang={lang} />
