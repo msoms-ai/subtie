@@ -228,7 +228,10 @@ export default function UserProfileModal({ isOpen, onClose, user, onUpdateUser, 
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/85 backdrop-blur-md">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/85 backdrop-blur-md"
+      onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
+    >
       <div className="w-full max-w-2xl glass-panel p-6 sm:p-8 rounded-3xl border border-purple-500/40 space-y-6 shadow-2xl relative max-h-[90vh] overflow-y-auto" dir={isAr ? 'rtl' : 'ltr'}>
         
         {/* Close Button */}
@@ -299,7 +302,7 @@ export default function UserProfileModal({ isOpen, onClose, user, onUpdateUser, 
         )}
 
         {/* Tab Navigation Buttons */}
-        <div className="flex overflow-x-auto whitespace-nowrap border-b border-purple-500/20 text-xs font-black scrollbar-hide pb-1">
+        <div className="flex flex-wrap gap-1 border-b border-purple-500/20 text-xs font-black pb-1">
           <button
             onClick={() => { setError(''); setMessage(''); setActiveTab('profile'); }}
             className={`pb-3 px-4 transition border-b-2 ${

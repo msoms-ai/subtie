@@ -967,7 +967,7 @@ export default function LoadVideoWizard({ user, onCompleteProcess, onCancel, lan
           )}
 
           {/* 3-Tab Source Switcher */}
-          <div className="grid grid-cols-3 gap-2 source-switcher-container p-1.5 rounded-2xl shadow-sm">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 source-switcher-container p-1.5 rounded-2xl shadow-sm">
             <button
               type="button"
               onClick={() => setSourceType('direct')}
@@ -1440,18 +1440,18 @@ export default function LoadVideoWizard({ user, onCompleteProcess, onCancel, lan
                 <div className="font-black text-amber-300 text-sm text-center">
                   {isAr ? 'تأكيد تكلفة المعالجة بالذكاء الاصطناعي' : 'Transcription Cost Confirmation'}
                 </div>
-                <div className="flex justify-between text-slate-200 font-bold">
+                <div className="flex flex-wrap justify-between gap-x-3 gap-y-0.5 text-slate-200 font-bold">
                   <span>{isAr ? 'مدة الفيديو:' : 'Video Duration:'}</span>
                   <span className="font-mono">{videoDuration}</span>
                 </div>
-                <div className="flex justify-between text-amber-200 font-bold">
-                  <span>{isAr ? 'الخصم المتوقع (تقريب لأقرب دقيقة، بحد أدنى 1 دقيقة):' : 'Estimated Deduction (rounded up, min 1 min):'}</span>
-                  <span className="font-black">{isAdminUnlimited ? (isAr ? 'غير محدود (مدير)' : '0 Mins (Admin)') : `${estimatedMins} ${isAr ? 'دقيقة' : 'Min(s)'}`}</span>
+                <div className="flex flex-wrap justify-between gap-x-3 gap-y-0.5 text-amber-200 font-bold">
+                  <span>{isAr ? 'الخصم المتوقع (تقريب لأقرب دقيقة):' : 'Estimated Cost (min 1 min, rounded up):'}</span>
+                  <span className="font-black shrink-0">{isAdminUnlimited ? (isAr ? 'غير محدود (مدير)' : '0 Mins (Admin)') : `${estimatedMins} ${isAr ? 'دقيقة' : 'Min(s)'}`}</span>
                 </div>
                 {!isAdminUnlimited && (
-                  <div className="flex justify-between text-emerald-300 font-bold border-t border-amber-500/20 pt-2">
+                  <div className="flex flex-wrap justify-between gap-x-3 gap-y-0.5 text-emerald-300 font-bold border-t border-amber-500/20 pt-2">
                     <span>{isAr ? 'الرصيد (الحالي → المتبقي):' : 'Balance (Current → After):'}</span>
-                    <span className="font-black">{currentBal} → {resultingBal} {isAr ? 'دقيقة' : 'Mins'}</span>
+                    <span className="font-black shrink-0">{currentBal} → {resultingBal} {isAr ? 'دقيقة' : 'Mins'}</span>
                   </div>
                 )}
               </div>

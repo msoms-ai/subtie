@@ -32,7 +32,7 @@ export default function Footer({ onOpenAbout, onOpenContact, onOpenRules, lang =
         </nav>
 
         {/* Required Bottom Branding Line (Guaranteed 100% Pure Bold White Text & Yellow Accent) */}
-        <div className="text-center">
+        <div className="text-center space-y-2">
           <div className="inline-block bg-gradient-to-r from-purple-700 via-pink-600 to-indigo-700 px-6 py-2.5 rounded-full border-2 border-purple-400 shadow-xl footer-white-text">
             <p className="text-xs sm:text-sm font-black tracking-wide">
               {isAr ? 'مبادرة من فريق ' : 'an initiative from '}
@@ -40,6 +40,9 @@ export default function Footer({ onOpenAbout, onOpenContact, onOpenRules, lang =
               {isAr ? ' - 2026' : ' team - 2026'}
             </p>
           </div>
+          <p className="text-[11px] font-mono text-slate-500 theme-light:text-slate-600">
+            Build: {typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : 'dev'} • {typeof __BUILD_TIME__ !== 'undefined' ? __BUILD_TIME__ : ''}
+          </p>
         </div>
 
       </div>

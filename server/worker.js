@@ -8,12 +8,18 @@ import ffmpeg from 'fluent-ffmpeg';
 import ffmpegInstaller from '@ffmpeg-installer/ffmpeg';
 import fs from 'fs';
 import path from 'path';
+import { execSync } from 'child_process';
+
+let WORKER_BUILD_VERSION = 'Subtie_Enhanced_Dec_2026';
+try {
+  WORKER_BUILD_VERSION = execSync('git rev-parse --short HEAD', { encoding: 'utf8' }).trim() || WORKER_BUILD_VERSION;
+} catch (_) {}
 
 ffmpeg.setFfmpegPath(ffmpegInstaller.path);
 
 const CONCURRENCY = Number(process.env.WORKER_CONCURRENCY) || 2;
 
-console.log(`🚀 Starting Subtie Background Worker [Concurrency: ${CONCURRENCY}]...`);
+console.log(`🚀 Starting Subtie Background Worker [Build: ${WORKER_BUILD_VERSION}] [Concurrency: ${CONCURRENCY}]...`);
 
 export const worker = new Worker(
   'subtie-processing',

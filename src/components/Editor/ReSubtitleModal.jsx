@@ -185,6 +185,11 @@ export default function ReSubtitleModal({ isOpen, onClose, project, videoDuratio
             </button>
           </div>
 
+          {/* Included Policy Notice */}
+          <div className="p-3 rounded-xl bg-emerald-950/60 theme-light:bg-emerald-50 border border-emerald-500/40 text-emerald-300 theme-light:text-emerald-900 text-xs font-black text-center">
+            ✅ {isAr ? 'مشمول في الباقة — لن يتم خصم دقائق إضافية.' : 'Included — no extra minutes will be deducted.'}
+          </div>
+
           {/* Status Alert */}
           {statusMessage && (
             <div className="p-3.5 rounded-xl bg-emerald-950/80 theme-light:bg-emerald-100 border border-emerald-500/40 text-emerald-300 theme-light:text-emerald-900 text-xs font-black flex items-center space-x-2 rtl:space-x-reverse shadow-md animate-pulse">
@@ -246,7 +251,7 @@ export default function ReSubtitleModal({ isOpen, onClose, project, videoDuratio
                       )}
                     </div>
                     <div className="text-xs text-slate-400 theme-light:text-slate-600 font-mono font-bold mt-1">
-                      {formatTime(chunk.start)} - {formatTime(chunk.end)} (120s)
+                      {formatTime(chunk.start)} - {formatTime(chunk.end)} ({Math.max(1, Math.round(chunk.end - chunk.start))}s)
                     </div>
                   </div>
                 </div>

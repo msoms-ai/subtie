@@ -42,32 +42,32 @@ export default function Header({
 
   return (
     <header className="sticky top-0 z-40 w-full border-b border-purple-500/10 bg-slate-950/85 backdrop-blur-md theme-light:bg-white/95 theme-light:border-purple-600">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-20 flex items-center justify-between">
+      <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 min-h-[4.5rem] py-2 flex flex-wrap items-center justify-between gap-2">
         
         {/* Left Branding */}
-        <div className="flex items-center space-x-3 rtl:space-x-reverse cursor-pointer" onClick={onGoHome}>
-          <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-purple-600 to-pink-500 flex items-center justify-center shadow-lg shadow-purple-500/20">
-            <Film className="w-5 h-5 text-white" />
+        <div className="flex items-center space-x-2 sm:space-x-3 rtl:space-x-reverse cursor-pointer shrink-0" onClick={onGoHome}>
+          <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-gradient-to-tr from-purple-600 to-pink-500 flex items-center justify-center shadow-lg shadow-purple-500/20">
+            <Film className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
           </div>
-          <span className="hidden sm:inline-block text-xs font-black uppercase tracking-wider text-purple-200 bg-purple-950/80 theme-light:bg-purple-700 theme-light:text-white px-3.5 py-1.5 rounded-full border border-purple-500/30 theme-light:border-purple-800 shadow-sm">
+          <span className="hidden lg:inline-block text-xs font-black uppercase tracking-wider text-purple-200 bg-purple-950/80 theme-light:bg-purple-700 theme-light:text-white px-3.5 py-1.5 rounded-full border border-purple-500/30 theme-light:border-purple-800 shadow-sm">
             {isAr ? 'منصة ترجمة الأنمي' : 'Anime Fansub Hub'}
           </span>
         </div>
 
         {/* Center Title */}
-        <div className="relative cursor-pointer group" onClick={onGoHome}>
+        <div className="relative cursor-pointer group shrink-0" onClick={onGoHome}>
           <div className="absolute -inset-2 bg-gradient-to-r from-purple-600 via-pink-500 to-indigo-600 rounded-lg blur-lg opacity-25 group-hover:opacity-60 transition duration-500"></div>
-          <div className="relative flex items-center space-x-2 rtl:space-x-reverse">
-            <Sparkles className="w-5 h-5 text-purple-400 animate-pulse" />
-            <h1 className="text-2xl sm:text-4xl font-black tracking-tight glitter-title font-['Outfit']">
+          <div className="relative flex items-center space-x-1.5 sm:space-x-2 rtl:space-x-reverse">
+            <Sparkles className="hidden sm:block w-5 h-5 text-purple-400 animate-pulse" />
+            <h1 className="text-xl sm:text-3xl lg:text-4xl font-black tracking-tight glitter-title font-['Outfit']">
               Subtie
             </h1>
-            <Sparkles className="w-5 h-5 text-pink-400 animate-pulse" />
+            <Sparkles className="hidden sm:block w-5 h-5 text-pink-400 animate-pulse" />
           </div>
         </div>
 
         {/* Right Action Controls */}
-        <div className="flex items-center space-x-2 sm:space-x-3 rtl:space-x-reverse">
+        <div className="flex flex-wrap items-center justify-end gap-1.5 sm:gap-2 min-w-0">
           
           {/* Language Switcher */}
           <button

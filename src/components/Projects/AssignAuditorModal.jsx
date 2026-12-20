@@ -113,7 +113,10 @@ export default function AssignAuditorModal({ isOpen, onClose, project, currentUs
   if (!isOpen || !project) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/85 backdrop-blur-md">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/85 backdrop-blur-md"
+      onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
+    >
       <div className="w-full max-w-md glass-panel p-6 sm:p-8 rounded-3xl border border-purple-500/40 space-y-6 shadow-2xl relative" dir={isAr ? 'rtl' : 'ltr'}>
         
         {/* Close Button */}
@@ -214,8 +217,8 @@ export default function AssignAuditorModal({ isOpen, onClose, project, currentUs
             </button>
             <button
               type="submit"
-              disabled={isLoading}
-              className="px-6 py-2.5 rounded-2xl bg-gradient-to-r from-amber-600 to-yellow-500 hover:scale-105 text-white font-black text-xs shadow-lg wizard-white-text transition"
+              disabled={isLoading || (!(isAdmin && selectedAuditorId) && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(auditorEmail.trim()))}
+              className="px-6 py-2.5 rounded-2xl bg-gradient-to-r from-amber-600 to-yellow-500 hover:scale-105 disabled:opacity-50 disabled:hover:scale-100 text-white font-black text-xs shadow-lg wizard-white-text transition"
             >
               {isLoading ? (isAr ? 'جاري التعيين...' : 'Assigning...') : (isAr ? 'تأكيد تعيين المدقق' : 'Confirm Assignment')}
             </button>

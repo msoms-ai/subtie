@@ -3750,7 +3750,7 @@ app.get('/api/torrent/:id/status', (req, res) => {
 });
 
 app.post('/api/torrent/:id/cancel', (req, res) => {
-  const userId = req.headers['x-user-id'];
+  const userId = resolveAuthenticatedUserId(req);
   const projects = readProjects();
   const p = projects[req.params.id];
   const users = readUsers();
@@ -3766,6 +3766,7 @@ app.post('/api/torrent/:id/cancel', (req, res) => {
   }
 
   const cancelled = torrentService.cancelJob(req.params.id);
+  activeProcessingSet.delete(req.params.id);
   if (projects[req.params.id]) {
     if (projects[req.params.id].status === 'downloading_torrent' && !projects[req.params.id].videoUrl) {
       delete projects[req.params.id];
@@ -3781,7 +3782,7 @@ app.post('/api/torrent/:id/cancel', (req, res) => {
 
 // Unified Activities & Ongoing Tasks Monitor API
 app.get('/api/activities', (req, res) => {
-  const userId = req.headers['x-user-id'];
+  const userId = resolveAuthenticatedUserId(req);
   const users = readUsers();
   const user = users[userId];
 
@@ -3908,7 +3909,7 @@ app.get('/api/activities', (req, res) => {
 });
 
 app.post('/api/activities/:id/cancel', (req, res) => {
-  const userId = req.headers['x-user-id'];
+  const userId = resolveAuthenticatedUserId(req);
   const users = readUsers();
   const user = users[userId];
   const { id } = req.params;
@@ -4013,7 +4014,7 @@ app.get('/api/project/:id/export', (req, res) => {
   const { id } = req.params;
   const userId = req.headers['x-user-id'] || req.query.userId;
   const rawFormat = String(req.query.format || 'srt').toLowerCase();
-  const format = ['srt', 'vtt', 'ass', 'ssa'].includes(rawFormat) ? rawFormat : 'srt';
+  const format = ['srt', 'ass', 'ssa'].includes(rawFormat) ? rawFormat : 'srt';
   const lang = (req.query.lang || 'ar').toLowerCase();
 
   const users = readUsers();
@@ -4173,20 +4174,6 @@ app.get('/api/project/:id/export', (req, res) => {
     res.setHeader('Content-Type', 'application/octet-stream; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="${encodedFilename}"; filename*=UTF-8''${encodedFilename}`);
     return res.send(scriptInfo + styles + events);
-  }
-
-  if (format === 'vtt') {
-    let vtt = `${BOM}WEBVTT\n\n`;
-    project.subtitles.forEach((sub, idx) => {
-      const raw = lang === 'en' ? (sub.englishText || '') : lang === 'ja' ? (sub.japaneseText || '') : (sub.arabicText || '');
-      const text = sanitizePlainSubtitleText(raw);
-      const start = formatSecondsToTimestampStr(sub.startTime || '00:00:00,000').replace(',', '.');
-      const end = formatSecondsToTimestampStr(sub.endTime || '00:00:05,000').replace(',', '.');
-      vtt += `${idx + 1}\n${start} --> ${end}\n${text}\n\n`;
-    });
-    res.setHeader('Content-Type', 'text/vtt; charset=utf-8');
-    res.setHeader('Content-Disposition', `attachment; filename="${encodedFilename}"; filename*=UTF-8''${encodedFilename}`);
-    return res.send(vtt);
   }
 
   let srt = `${BOM}`;

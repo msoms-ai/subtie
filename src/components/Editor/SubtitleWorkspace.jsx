@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { Save, Download, Upload, CheckCircle2, Circle, Volume2, Film, Layers, ArrowLeft, Languages, Trash2, Clock, MessageSquare, AlertTriangle, X, FileText, Check, Maximize, Minimize, RefreshCcw, Plus, Users, Eye, Cpu, Sparkles, RefreshCw, ChevronUp, Play } from 'lucide-react';
+import { Save, Download, CheckCircle2, Circle, Volume2, Film, Layers, ArrowLeft, Languages, Trash2, Clock, MessageSquare, AlertTriangle, X, FileText, Check, Maximize, Minimize, RefreshCcw, Plus, Users, Eye, Cpu, Sparkles, RefreshCw, ChevronUp, Play } from 'lucide-react';
 import ReSubtitleModal from './ReSubtitleModal.jsx';
 import CharacterMatrix from './CharacterMatrix.jsx';
 import VisualSignsMatrix from './VisualSignsMatrix.jsx';
@@ -94,7 +94,6 @@ export default function SubtitleWorkspace({ initialProject, onSaveAndClose, onAd
   const videoRef = useRef(null);
   const videoContainerRef = useRef(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
-  const importInputRef = useRef(null);
   const isAr = lang === 'ar';
 
   // Video Source with automatic MKV -> MP4 web compatibility fallback
@@ -389,139 +388,6 @@ export default function SubtitleWorkspace({ initialProject, onSaveAndClose, onAd
     );
   };
 
-  // Manual Add-Line handler
-  const handleAddLine = () => {
-    const last = subtitles.length > 0 ? subtitles[subtitles.length - 1] : null;
-    let startSec = last ? Number(last.endSeconds ?? parseTimestampToSeconds(last.endTime)) : 0;
-    if (videoDurationSeconds > 0 && startSec >= videoDurationSeconds) {
-      startSec = Math.max(0, videoDurationSeconds - 2);
-    }
-    let endSec = startSec + 2;
-    if (videoDurationSeconds > 0) {
-      endSec = Math.min(endSec, videoDurationSeconds);
-    }
-    if (endSec <= startSec) {
-      startSec = 0;
-      endSec = videoDurationSeconds > 0 ? Math.min(2, videoDurationSeconds) : 2;
-    }
-
-    const startTime = formatSecondsToTimestamp(startSec);
-    const endTime = formatSecondsToTimestamp(endSec);
-    const newId = `sub_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-    const newSub = {
-      id: newId,
-      startTime,
-      endTime,
-      startSeconds: startSec,
-      endSeconds: endSec,
-      japaneseText: '',
-      englishText: '',
-      arabicText: '',
-      approved: false,
-      notes: ''
-    };
-
-    setSubtitles(prev => [...prev, newSub]);
-    setTimingDrafts(prev => ({
-      ...prev,
-      [newId]: { startTime, endTime, isDirty: false }
-    }));
-    setToastMsg(isAr ? 'تمت إضافة سطر ترجمة جديد.' : 'New subtitle line added.');
-    setTimeout(() => setToastMsg(null), 2500);
-  };
-
-  // Import .SRT / .VTT file handler
-  const handleImportSubtitleFile = async (e) => {
-    const file = e.target.files?.[0];
-    if (e.target) e.target.value = '';
-    if (!file) return;
-
-    const ext = file.name.split('.').pop()?.toLowerCase();
-    if (!['srt', 'vtt'].includes(ext)) {
-      setToastMsg(isAr ? 'يرجى اختيار ملف بصيغة .srt أو .vtt فقط.' : 'Please select a valid .srt or .vtt file.');
-      setTimeout(() => setToastMsg(null), 3500);
-      return;
-    }
-
-    try {
-      const raw = (await file.text()).replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
-      const blocks = raw.split(/\n{2,}/);
-      const parsed = [];
-
-      const sanitizeImported = (txt) =>
-        String(txt || '')
-          .replace(/<script[\s\S]*?<\/script>/gi, '')
-          .replace(/<style[\s\S]*?<\/style>/gi, '')
-          .replace(/<[^>]*>/g, '')
-          .trim();
-
-      for (const block of blocks) {
-        const lines = block.split('\n').map(l => l.trimEnd()).filter(Boolean);
-        if (lines.length === 0) continue;
-        if (lines[0].toUpperCase().startsWith('WEBVTT') || lines[0].startsWith('NOTE')) continue;
-
-        const timeLineIdx = lines.findIndex(l => l.includes('-->'));
-        if (timeLineIdx === -1) continue;
-
-        const timeMatch = lines[timeLineIdx].match(/(\d{1,2}:?\d{2}:\d{2}[.,]\d{1,3})\s*-->\s*(\d{1,2}:?\d{2}:\d{2}[.,]\d{1,3})/);
-        if (!timeMatch) continue;
-
-        const startTime = normalizeTimestamp(timeMatch[1]);
-        const endTime = normalizeTimestamp(timeMatch[2]);
-        const startSec = parseTimestampToSeconds(startTime);
-        let endSec = parseTimestampToSeconds(endTime);
-        if (endSec <= startSec) continue;
-        if (videoDurationSeconds > 0 && endSec > videoDurationSeconds) {
-          endSec = videoDurationSeconds;
-        }
-
-        const text = sanitizeImported(lines.slice(timeLineIdx + 1).join(' '));
-        if (!text) continue;
-
-        const id = `sub_${Date.now()}_${parsed.length}_${Math.random().toString(36).slice(2, 5)}`;
-        parsed.push({
-          id,
-          startTime,
-          endTime: formatSecondsToTimestamp(endSec),
-          startSeconds: startSec,
-          endSeconds: endSec,
-          japaneseText: activeSrtLang === 'ja' ? text : '',
-          englishText: activeSrtLang === 'en' ? text : '',
-          arabicText: activeSrtLang === 'ar' ? text : '',
-          approved: false,
-          notes: ''
-        });
-      }
-
-      if (parsed.length === 0) {
-        setToastMsg(isAr ? 'لم يتم العثور على أسطر صالحة في الملف.' : 'No valid subtitle cues found in file.');
-        setTimeout(() => setToastMsg(null), 3500);
-        return;
-      }
-
-      const replaceExisting = subtitles.length === 0 || window.confirm(
-        isAr
-          ? `تم العثور على ${parsed.length} سطر. هل تريد استبدال الأسطر الحالية؟ (إلغاء = إضافة إلى النهاية)`
-          : `Found ${parsed.length} cue(s). Replace existing lines? (Cancel = append to end)`
-      );
-
-      const nextList = replaceExisting ? parsed : [...subtitles, ...parsed];
-      setSubtitles(nextList);
-      setTimingDrafts(prev => {
-        const next = replaceExisting ? {} : { ...prev };
-        for (const s of parsed) {
-          next[s.id] = { startTime: s.startTime, endTime: s.endTime, isDirty: false };
-        }
-        return next;
-      });
-      setToastMsg(isAr ? `تم استيراد ${parsed.length} سطر بنجاح!` : `Imported ${parsed.length} subtitle line(s)!`);
-      setTimeout(() => setToastMsg(null), 3000);
-    } catch (err) {
-      setToastMsg(isAr ? 'فشل قراءة ملف الترجمة.' : 'Failed to parse subtitle file.');
-      setTimeout(() => setToastMsg(null), 3500);
-    }
-  };
-
   // Update Japanese Line
   const handleJapaneseChange = (id, newText) => {
     setSubtitles(prev =>
@@ -770,7 +636,7 @@ export default function SubtitleWorkspace({ initialProject, onSaveAndClose, onAd
     return '0:00:00.00';
   };
 
-  // Generate & Download Subtitle File (.srt, .vtt, .ass, or .ssa) with sanitization
+  // Generate & Download Subtitle File (.srt, .ass, or .ssa) with sanitization
   const handleTriggerExport = async (e) => {
     if (e) {
       if (typeof e.preventDefault === 'function') e.preventDefault();
@@ -904,17 +770,6 @@ export default function SubtitleWorkspace({ initialProject, onSaveAndClose, onAd
 
         const eventPrefix = isSsa ? 'Dialogue: Marked=0' : 'Dialogue: 0';
         content += `${eventPrefix},${start},${end},${styleName},,0,0,0,,${finalText}\n`;
-      });
-    } else if (exportFormat === 'vtt') {
-      content += `WEBVTT\n\n`;
-      safeSubs.forEach((sub, idx) => {
-        const raw = exportLang === 'en' ? (sub?.englishText || '') : exportLang === 'ja' ? (sub?.japaneseText || '') : (sub?.arabicText || '');
-        const text = sanitizePlainSubtitleText(raw);
-        let start = String(sub?.startTime || '00:00:00.000').trim().replace(',', '.');
-        let end = String(sub?.endTime || '00:00:05.000').trim().replace(',', '.');
-        if (start.length === 8) start += '.000';
-        if (end.length === 8) end += '.000';
-        content += `${idx + 1}\n${start} --> ${end}\n${text}\n\n`;
       });
     } else {
       // Default: SRT format
@@ -1070,35 +925,6 @@ export default function SubtitleWorkspace({ initialProject, onSaveAndClose, onAd
             <span className="hidden lg:inline ltr:ml-1.5 rtl:mr-1.5">{isAr ? 'إعادة الترجمة' : 'ReSubtitle'}</span>
           </button>
           
-          {/* Add Line */}
-          <button
-            type="button"
-            onClick={handleAddLine}
-            className="flex items-center justify-center p-2.5 sm:px-3.5 sm:py-2.5 rounded-xl bg-indigo-900/60 theme-light:bg-indigo-600 border border-indigo-500/30 text-indigo-200 theme-light:text-white font-black text-xs sm:text-sm shadow-md transition hover:bg-indigo-800/80 hover:scale-105"
-            title={isAr ? 'إضافة سطر ترجمة جديد' : 'Add Subtitle Line'}
-          >
-            <Plus className="w-4 h-4" />
-            <span className="hidden xl:inline ltr:ml-1.5 rtl:mr-1.5">{isAr ? 'إضافة سطر' : 'Add Line'}</span>
-          </button>
-
-          {/* Import SRT/VTT */}
-          <input
-            ref={importInputRef}
-            type="file"
-            accept=".srt,.vtt"
-            onChange={handleImportSubtitleFile}
-            className="hidden"
-          />
-          <button
-            type="button"
-            onClick={() => importInputRef.current?.click()}
-            className="flex items-center justify-center p-2.5 sm:px-3.5 sm:py-2.5 rounded-xl bg-teal-900/60 theme-light:bg-teal-600 border border-teal-500/30 text-teal-200 theme-light:text-white font-black text-xs sm:text-sm shadow-md transition hover:bg-teal-800/80 hover:scale-105"
-            title={isAr ? 'استيراد ملف SRT أو VTT' : 'Import SRT/VTT'}
-          >
-            <Upload className="w-4 h-4" />
-            <span className="hidden xl:inline ltr:ml-1.5 rtl:mr-1.5">{isAr ? 'استيراد' : 'Import'}</span>
-          </button>
-
           {/* Export */}
           <button
             type="button"
@@ -1773,8 +1599,8 @@ export default function SubtitleWorkspace({ initialProject, onSaveAndClose, onAd
                 <label className="block text-purple-200 theme-light:text-purple-950 font-black mb-2">
                   {isAr ? '2. اختر صيغة الملف' : '2. Select Export Format'}
                 </label>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                  {['srt', 'vtt', 'ass', 'ssa'].map(f => (
+                <div className="grid grid-cols-3 gap-2.5">
+                  {['srt', 'ass', 'ssa'].map(f => (
                     <button
                       key={f}
                       type="button"

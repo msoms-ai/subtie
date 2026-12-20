@@ -97,7 +97,7 @@ class TorrentService {
       userId,
       downloadDir,
       status: 'fetching_metadata',
-      zeroSeedsStartTime: null,
+      zeroSeedsStartTime: Date.now(),
       videoFile: null,
       progress: 0,
       downloadSpeed: 0,
@@ -150,10 +150,12 @@ class TorrentService {
       );
       jobData.torrent = torrentInstance;
 
-      // Track peer discovery immediately even while fetching metadata
+      // Track only verified, non-destroyed peer wires once metadata is available
       if (torrentInstance && typeof torrentInstance.on === 'function') {
         torrentInstance.on('wire', () => {
-          jobData.numPeers = torrentInstance.numPeers || 0;
+          if (torrentInstance.metadata) {
+            jobData.numPeers = torrentInstance.wires ? torrentInstance.wires.filter(w => !w.destroyed && !w.peerChoking).length : 0;
+          }
         });
       }
     } catch (err) {
@@ -169,32 +171,37 @@ class TorrentService {
    */
   emitTelemetryUpdate(jobData) {
     const { projectId, videoFile, torrent } = jobData;
-    const connectedWires = torrent?.wires ? torrent.wires.length : 0;
+    const hasMetadata = Boolean(torrent?.metadata);
+    const activeWires = (hasMetadata && torrent?.wires)
+      ? torrent.wires.filter(w => !w.destroyed && !w.peerChoking).length
+      : 0;
 
     if (!torrent || jobData.status === 'fetching_metadata') {
+      if (!jobData.zeroSeedsStartTime) {
+        jobData.zeroSeedsStartTime = Date.now();
+      }
       socketService.emitProgress(projectId, {
         stage: 'torrent_connecting',
         progress: 0,
         downloadSpeed: '0.00',
         downloadedMb: '0.0',
         totalMb: '...',
-        numPeers: connectedWires,
-        numSeeds: 0,
+        numPeers: activeWires,
+        numSeeds: activeWires,
         eta: '--',
-        message: connectedWires > 0
-          ? `جاري الاتصال بالسرب وفحص المحتوى (${connectedWires} متصلين)...`
-          : 'Waiting for peers / metadata...',
+        message: 'Waiting for peers...',
         status: 'fetching_metadata',
       });
       return;
     }
 
-    const numPeers = connectedWires;
+    const numPeers = torrent.wires ? torrent.wires.filter(w => !w.destroyed).length : 0;
+    const activeSeeds = torrent.wires ? torrent.wires.filter(w => !w.destroyed && !w.peerChoking).length : 0;
     jobData.numPeers = numPeers;
 
-    // Track zero-seeds stall watchdog
+    // Track zero-seeds stall watchdog (reset only when bytes actually transfer or active unchoked seed exists)
     const now = Date.now();
-    if (numPeers === 0) {
+    if (activeSeeds === 0 && (torrent.downloadSpeed || 0) === 0) {
       if (!jobData.zeroSeedsStartTime) {
         jobData.zeroSeedsStartTime = now;
       }
@@ -487,11 +494,11 @@ class TorrentService {
     const now = Date.now();
 
     for (const [projectId, job] of this.activeJobs.entries()) {
-      if (job.status === 'downloading' && job.zeroSeedsStartTime) {
+      if ((job.status === 'downloading' || job.status === 'fetching_metadata') && job.zeroSeedsStartTime) {
         const stalledDuration = now - job.zeroSeedsStartTime;
         if (stalledDuration >= STALLED_SEED_TIMEOUT_MS) {
           console.warn(`⏰ [TorrentService] Project ${projectId} stalled with 0 seeders for 30 minutes. Aborting.`);
-          const errMsg = 'تعذر إكمال تحميل ملف التورنت لعدم توفر متصلين (Seeds) لأكثر من 30 دقيقة.';
+          const errMsg = 'Torrent aborted: no seeds available for 30 minutes.';
           this.failJob(projectId, errMsg, 'failed_no_seeds');
         }
       }

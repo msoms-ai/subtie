@@ -435,7 +435,7 @@ export default function App() {
     }
     setView('wizard');
     try {
-      window.history.pushState({ view: 'wizard' }, '', window.location.pathname);
+      window.history.pushState({ view: 'wizard' }, '', '/wizard');
     } catch (e) {}
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -443,7 +443,7 @@ export default function App() {
   const handleOpenProjects = () => {
     setView('projects');
     try {
-      window.history.pushState({ view: 'projects', subtieFolder: lastSelectedFolder }, '', window.location.pathname);
+      window.history.pushState({ view: 'projects', subtieFolder: lastSelectedFolder }, '', '/projects');
     } catch (e) {}
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -455,12 +455,12 @@ export default function App() {
       markProjectAsViewed(project.id);
       setView('editor');
       try {
-        window.history.pushState({ view: 'editor', projectId: project.id, folder: project.projectName }, '', window.location.pathname);
+        window.history.pushState({ view: 'editor', projectId: project.id, folder: project.projectName }, '', '/editor');
       } catch (e) {}
     } else {
       setView('projects');
       try {
-        window.history.pushState({ view: 'projects', subtieFolder: lastSelectedFolder }, '', window.location.pathname);
+        window.history.pushState({ view: 'projects', subtieFolder: lastSelectedFolder }, '', '/projects');
       } catch (e) {}
     }
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -473,12 +473,12 @@ export default function App() {
       markProjectAsViewed(project.id);
       setView('editor');
       try {
-        window.history.pushState({ view: 'editor', projectId: project.id, folder: project.projectName }, '', window.location.pathname);
+        window.history.pushState({ view: 'editor', projectId: project.id, folder: project.projectName }, '', '/editor');
       } catch (e) {}
     } else {
       setView('projects');
       try {
-        window.history.pushState({ view: 'projects', subtieFolder: lastSelectedFolder }, '', window.location.pathname);
+        window.history.pushState({ view: 'projects', subtieFolder: lastSelectedFolder }, '', '/projects');
       } catch (e) {}
     }
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -489,7 +489,7 @@ export default function App() {
     setCurrentProject(null);
     setLastSelectedFolder(null);
     try {
-      window.history.pushState({ view: 'landing' }, '', window.location.pathname);
+      window.history.pushState({ view: 'landing' }, '', '/');
     } catch (e) {}
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -521,7 +521,7 @@ export default function App() {
         <AdminLayout
           user={user}
           onExit={() => {
-            window.history.pushState({ view: 'landing' }, '', window.location.pathname);
+            window.history.pushState({ view: 'landing' }, '', '/');
             setView('landing');
           }}
           lang={lang}
@@ -560,7 +560,11 @@ export default function App() {
         onGoHome={handleGoHome}
         onOpenProjects={handleOpenProjects}
         onStartWizard={handleStartWizard}
-        onOpenPricing={() => { setView('pricing'); window.scrollTo({ top: 0, behavior: 'smooth' }); }}
+        onOpenPricing={() => {
+          setView('pricing');
+          try { window.history.pushState({ view: 'pricing' }, '', '/pricing'); } catch (e) {}
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }}
         onOpenActivities={() => {
           setIsActivitiesOpen(true);
           refreshActivitiesCount();
@@ -575,7 +579,7 @@ export default function App() {
         onOpenAuth={() => setIsAuthOpen(true)}
         onOpenProfile={() => setIsProfileOpen(true)}
         onOpenAdminConsole={() => {
-          window.history.pushState({ view: 'admin' }, '', window.location.pathname);
+          try { window.history.pushState({ view: 'admin' }, '', '/admin'); } catch (e) {}
           setView('admin');
         }}
         onLogout={handleLogout}
