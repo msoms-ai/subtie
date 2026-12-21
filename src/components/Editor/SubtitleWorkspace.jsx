@@ -985,6 +985,17 @@ export default function SubtitleWorkspace({ initialProject, onSaveAndClose, onAd
             ref={videoContainerRef}
             className={`relative w-full rounded-2xl overflow-hidden bg-black shadow-inner border border-slate-800 flex items-center justify-center ${isFullscreen ? 'h-screen' : 'aspect-video'}`}
           >
+            {(!currentVideoSrc || project?.status === 'downloading_torrent') ? (
+              <div className="flex flex-col items-center justify-center text-center p-6 space-y-2">
+                <Film className="w-10 h-10 text-purple-400 animate-pulse" />
+                <p className="text-sm font-bold text-slate-200">
+                  {isAr ? 'الفيديو قيد التحميل أو غير جاهز بعد' : 'Video is still downloading / not ready'}
+                </p>
+                <p className="text-xs text-slate-400">
+                  {isAr ? 'يرجى الانتظار حتى يكتمل التحميل وتجهيز ملف الفيديو.' : 'Please wait until the media download and preparation complete.'}
+                </p>
+              </div>
+            ) : (
             <video
               ref={videoRef}
               src={currentVideoSrc}
@@ -1004,6 +1015,7 @@ export default function SubtitleWorkspace({ initialProject, onSaveAndClose, onAd
               }}
               className="w-full h-full object-contain"
             />
+            )}
             
             {/* Custom Fullscreen Button */}
             <button
@@ -1648,12 +1660,11 @@ export default function SubtitleWorkspace({ initialProject, onSaveAndClose, onAd
         <button
           type="button"
           onClick={scrollToTop}
-          className="fixed bottom-8 right-8 rtl:right-auto rtl:left-8 z-50 p-3 sm:p-3.5 rounded-full bg-gradient-to-r from-purple-600 via-pink-600 to-indigo-600 text-white shadow-2xl border-2 border-purple-300/60 hover:scale-110 active:scale-95 transition-all cursor-pointer group flex items-center justify-center animate-bounce"
-          style={{ animationIterationCount: 3 }}
+          className="fixed bottom-4 right-4 rtl:right-auto rtl:left-4 z-30 p-2.5 rounded-full bg-gradient-to-r from-purple-600 via-pink-600 to-indigo-600 text-white shadow-lg border border-purple-300/50 hover:scale-105 active:scale-95 transition-all cursor-pointer group flex items-center justify-center"
           title={isAr ? 'الصعود لأعلى الصفحة' : 'Scroll to top'}
           aria-label="Scroll to top"
         >
-          <ChevronUp className="w-6 h-6 stroke-[3] group-hover:-translate-y-0.5 transition-transform" />
+          <ChevronUp className="w-5 h-5 stroke-[2.5] group-hover:-translate-y-0.5 transition-transform" />
         </button>
       )}
     </div>

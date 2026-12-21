@@ -3,6 +3,7 @@ import { X, UserCheck, ShieldCheck, CheckCircle2 } from 'lucide-react';
 
 export default function AssignAuditorModal({ isOpen, onClose, project, currentUser, onAssignedSuccess, lang = 'en' }) {
   const [users, setUsers] = useState([]);
+  const [liveProject, setLiveProject] = useState(project || null);
   const [selectedAuditorId, setSelectedAuditorId] = useState('');
   const [auditorEmail, setAuditorEmail] = useState('');
   const [isLoading, setIsLoading] = useState(false);
@@ -13,16 +14,31 @@ export default function AssignAuditorModal({ isOpen, onClose, project, currentUs
   const isAdmin = currentUser?.role === 'Admin';
 
   useEffect(() => {
-    if (isOpen && currentUser) {
+    setLiveProject(project || null);
+  }, [project]);
+
+  useEffect(() => {
+    if (isOpen && currentUser && project?.id) {
       setError('');
       setMessage('');
       setSelectedAuditorId('');
       setAuditorEmail('');
+      fetch(`/api/project/${project.id}?t=${Date.now()}`, {
+        credentials: 'include',
+        headers: { 'x-user-id': currentUser.id }
+      })
+        .then(r => r.ok ? r.json() : null)
+        .then(data => {
+          if (data && data.id && !data.error) {
+            setLiveProject(data);
+          }
+        })
+        .catch(() => {});
       if (isAdmin) {
         fetchAvailableUsers();
       }
     }
-  }, [isOpen, currentUser, isAdmin]);
+  }, [isOpen, currentUser, isAdmin, project?.id]);
 
   const fetchAvailableUsers = async () => {
     setIsLoading(true);
@@ -70,6 +86,7 @@ export default function AssignAuditorModal({ isOpen, onClose, project, currentUs
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Failed to assign collaborator.');
 
+      if (data.project) setLiveProject(data.project);
       setMessage(data.message);
       setTimeout(() => {
         onAssignedSuccess(data.project);
@@ -98,6 +115,7 @@ export default function AssignAuditorModal({ isOpen, onClose, project, currentUs
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Failed to remove collaborator.');
+      if (data.project) setLiveProject(data.project);
       setMessage(data.message);
       setTimeout(() => {
         onAssignedSuccess(data.project);
@@ -156,21 +174,34 @@ export default function AssignAuditorModal({ isOpen, onClose, project, currentUs
         )}
 
         <form onSubmit={handleAssignSubmit} className="space-y-4">
-          {project.auditorName && (
-            <div className="p-3 rounded-2xl bg-purple-950/70 border border-purple-500/40 flex items-center justify-between gap-2 text-xs">
-              <span className="text-purple-200 font-bold truncate">
-                {isAr ? 'المدقق الحالي:' : 'Current Collaborator:'} <strong className="text-white">{project.auditorName}</strong>
-              </span>
-              <button
-                type="button"
-                disabled={isLoading}
-                onClick={handleRemoveCollaborator}
-                className="px-2.5 py-1 rounded-xl bg-rose-900/80 hover:bg-rose-800 text-rose-200 font-black shrink-0 transition"
-              >
-                {isAr ? 'إزالة' : 'Remove'}
-              </button>
-            </div>
-          )}
+          {(() => {
+            const activeProj = liveProject || project;
+            const currentAssignee = activeProj?.auditorName || activeProj?.auditorEmail || '';
+            return currentAssignee ? (
+              <div className="p-3 rounded-2xl bg-purple-950/70 border border-purple-500/40 flex items-center justify-between gap-2 text-xs">
+                <span className="text-purple-200 font-bold truncate">
+                  {isAr ? 'المدقق الحالي:' : 'Current Assignee:'} <strong className="text-white">{currentAssignee}</strong>
+                </span>
+                <button
+                  type="button"
+                  disabled={isLoading}
+                  onClick={handleRemoveCollaborator}
+                  className="px-2.5 py-1 rounded-xl bg-rose-900/80 hover:bg-rose-800 text-rose-200 font-black shrink-0 transition"
+                >
+                  {isAr ? 'إلغاء الصلاحية' : 'Revoke Access'}
+                </button>
+              </div>
+            ) : (
+              <div className="p-3 rounded-2xl bg-slate-900/70 border border-slate-700/60 flex items-center justify-between gap-2 text-xs">
+                <span className="text-slate-300 font-bold">
+                  {isAr ? 'المدقق الحالي:' : 'Current Assignee:'}
+                </span>
+                <span className="px-2.5 py-0.5 rounded-full bg-slate-800 text-slate-300 font-black">
+                  {isAr ? 'غير معيّن' : 'Unassigned'}
+                </span>
+              </div>
+            );
+          })()}
 
           {isAdmin && (
             <div>

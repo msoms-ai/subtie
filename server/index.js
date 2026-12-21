@@ -3715,8 +3715,7 @@ app.get('/api/torrent/:id/status', (req, res) => {
     p.videoUrl ||
     p.status === 'ready' ||
     p.status === 'Completed' ||
-    p.status === 'processing' ||
-    (p.status !== 'downloading_torrent' && p.status !== 'failed')
+    p.status === 'processing'
   );
 
   if (isProjectReadyOrProcessing) {
@@ -3808,7 +3807,7 @@ app.get('/api/activities', (req, res) => {
     // Determine if the torrent is downloading or has handed off to processing
     const isProcessingInDb = proj.status === 'processing' || activeProcessingSet.has(tJob.projectId);
     const effectiveStatus = isProcessingInDb ? 'processing' : (tJob.status === 'completed' ? 'ready' : 'downloading');
-    const effectiveProgress = isProcessingInDb ? (proj.processingProgress || 10) : tJob.progress;
+    const effectiveProgress = isProcessingInDb ? (Number(proj.processingProgress) || 0) : (tJob.progress || 0);
 
     activities.push({
       id: tJob.projectId,

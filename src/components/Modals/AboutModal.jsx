@@ -21,7 +21,7 @@ export default function AboutModal({ isOpen, onClose, lang = 'en' }) {
         </button>
 
         {/* Modal Header */}
-        <div className="flex items-center space-x-3.5 rtl:space-x-reverse mb-6" dir={isAr ? 'rtl' : 'ltr'}>
+        <div className="flex items-center space-x-3.5 rtl:space-x-reverse mb-6 pr-12 rtl:pr-0 rtl:pl-12" dir={isAr ? 'rtl' : 'ltr'}>
           <div className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-purple-600 to-pink-500 border border-purple-400 flex items-center justify-center text-white shrink-0 shadow-lg">
             <Award className="w-6 h-6 text-yellow-300" />
           </div>

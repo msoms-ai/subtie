@@ -73,14 +73,15 @@ export default function ActivitiesModal({
           'x-user-id': user?.id
         }
       });
-      if (res.ok) {
-        await fetchActivities();
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        alert(data?.error || (isAr ? 'تعذر إلغاء المهمة. يرجى المحاولة مرة أخرى.' : 'Failed to cancel task. Please try again.'));
+        return;
       }
-      if (res.ok) {
-        fetchActivities();
-      }
+      await fetchActivities();
     } catch (err) {
       console.error('Cancel error:', err);
+      alert(isAr ? 'حدث خطأ أثناء إلغاء المهمة.' : 'An error occurred while cancelling the task.');
     } finally {
       setCancellingId(null);
     }

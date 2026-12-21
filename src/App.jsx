@@ -18,21 +18,21 @@ import AssignAuditorModal from './components/Projects/AssignAuditorModal.jsx';
 import ActivitiesModal from './components/Activities/ActivitiesModal.jsx';
 import { RefreshCw, CheckCircle2, XCircle, AlertCircle, Loader2, Sparkles, X } from 'lucide-react';
 
-export default function App() {
-  const [view, setView] = useState(() => {
-    try {
-      const p = (window.location.pathname || '/').replace(/\/+$/, '') || '/';
-      if (p === '/admin') {
-        return user?.role === 'Admin' ? 'admin' : 'forbidden';
-      }
-      const known = new Set(['/', '/index.html', '/pricing', '/projects', '/wizard', '/editor']);
-      if (!known.has(p)) return 'not_found';
-    } catch (e) {}
-    return 'landing';
-  }); // 'landing', 'projects', 'wizard', 'editor', 'pricing', 'admin', 'not_found', 'forbidden'
-  const [currentProject, setCurrentProject] = useState(null);
+function resolveRouteFromPath(pathname, currentUser, hasProject = false) {
+  const p = (pathname || '/').replace(/\/+$/, '') || '/';
+  if (p === '/admin') {
+    return currentUser?.role === 'Admin' ? 'admin' : 'forbidden';
+  }
+  if (p === '/pricing') return 'pricing';
+  if (p === '/projects') return currentUser ? 'projects' : 'landing';
+  if (p === '/wizard') return currentUser ? 'wizard' : 'landing';
+  if (p === '/editor') return hasProject ? 'editor' : (currentUser ? 'projects' : 'landing');
+  if (p === '/' || p === '/index.html') return 'landing';
+  return 'not_found';
+}
 
-  // Authenticated user state
+export default function App() {
+  // Authenticated user state (initialized first so route resolution can inspect role)
   const [user, setUser] = useState(() => {
     try {
       const saved = localStorage.getItem('subtie_user');
@@ -41,6 +41,14 @@ export default function App() {
       return null;
     }
   });
+
+  const [currentProject, setCurrentProject] = useState(null);
+  const [view, setView] = useState(() => {
+    try {
+      return resolveRouteFromPath(window.location.pathname, user, false);
+    } catch (e) {}
+    return 'landing';
+  }); // 'landing', 'projects', 'wizard', 'editor', 'pricing', 'admin', 'not_found', 'forbidden'
 
   // App Global Settings (Bilingual & Light/Dark Mode, persisted across reloads even when signed out)
   const [lang, setLang] = useState(() => {
@@ -80,6 +88,30 @@ export default function App() {
       .then(d => { if (d?.success) setPublicBanner(d); })
       .catch(() => {});
   }, []);
+
+  // Normalize auth-gated / editor routes on initial load and browser back/forward
+  useEffect(() => {
+    const syncPath = () => {
+      const p = (window.location.pathname || '/').replace(/\/+$/, '') || '/';
+      if ((p === '/projects' || p === '/wizard') && !user) {
+        setIsAuthOpen(true);
+        setView('landing');
+        try { window.history.replaceState({ view: 'landing' }, '', '/'); } catch (e) {}
+        return;
+      }
+      if (p === '/editor' && !currentProject) {
+        const nextView = user ? 'projects' : 'landing';
+        const nextUrl = user ? '/projects' : '/';
+        setView(nextView);
+        try { window.history.replaceState({ view: nextView }, '', nextUrl); } catch (e) {}
+        return;
+      }
+      setView(resolveRouteFromPath(p, user, Boolean(currentProject)));
+    };
+    syncPath();
+    window.addEventListener('popstate', syncPath);
+    return () => window.removeEventListener('popstate', syncPath);
+  }, [user, currentProject]);
 
   // Sync fresh user profile (wallet balance, roles, permissions) from backend
   const refreshUserProfile = useCallback(async () => {
@@ -678,11 +710,8 @@ export default function App() {
             <SubtitleWorkspace
               user={user}
               initialProject={currentProject}
-              onSaveAndClose={() => setView('projects')}
-              onAddAnotherEpisode={() => {
-                setPreSelectedFolder(currentProject.projectName || '');
-                setView('wizard');
-              }}
+              onSaveAndClose={() => handleOpenProjects(currentProject?.projectName || null)}
+              onAddAnotherEpisode={() => handleStartWizard(currentProject.projectName || '')}
               lang={lang}
             />
           ) : (
@@ -697,7 +726,7 @@ export default function App() {
                 {isAr ? 'إذا لم يفتح المحرر تلقائياً، يمكنك العودة لقائمة المشاريع.' : 'If the workspace does not open automatically, return to your projects.'}
               </p>
               <button
-                onClick={() => setView('projects')}
+                onClick={() => handleOpenProjects()}
                 className="px-4 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-black transition shadow-md"
               >
                 {isAr ? 'الذهاب إلى مشاريعي' : 'Go to My Projects'}

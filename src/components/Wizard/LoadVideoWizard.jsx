@@ -292,6 +292,10 @@ export default function LoadVideoWizard({ user, onCompleteProcess, onCancel, lan
             if (startAIProcessingRef.current) {
               startAIProcessingRef.current(projectId);
             }
+          } else if (p && (p.status === 'failed' || p.status === 'cancelled')) {
+            clearInterval(pollInterval);
+            setErrorMessage(p.torrentError || p.processingStatus || (p.status === 'cancelled' ? 'Torrent download cancelled.' : 'Torrent download failed.'));
+            setCurrentStep(6);
           }
         }
       } catch (err) {
@@ -334,7 +338,7 @@ export default function LoadVideoWizard({ user, onCompleteProcess, onCancel, lan
 
     setIsIngestingTorrent(true);
     setCurrentStep(4);
-    setUploadProgress(5);
+    setUploadProgress(0);
     setUploadStatusText(isAr ? 'جاري الاتصال بسرب التورنت وفحص ملفات الفيديو...' : 'Connecting to torrent swarm and verifying video contents...');
 
     const sendIngestRequest = async (targetUrl) => {

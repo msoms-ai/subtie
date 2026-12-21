@@ -16,8 +16,8 @@ if (!fs.existsSync(TORRENTS_BASE_DIR)) {
 
 // 2 GB limit in bytes
 const MAX_TORRENT_VIDEO_BYTES = 2 * 1024 * 1024 * 1024;
-// 30-minute stalled limit in milliseconds
-const STALLED_SEED_TIMEOUT_MS = 30 * 60 * 1000;
+// 30-minute stalled limit in milliseconds (configurable via env for testing)
+const STALLED_SEED_TIMEOUT_MS = Number(process.env.TORRENT_ZERO_SEED_TIMEOUT_MS) || (30 * 60 * 1000);
 
 // High-speed public BitTorrent trackers
 const HIGH_SPEED_TRACKERS = [
@@ -104,6 +104,7 @@ class TorrentService {
       downloadedBytes: 0,
       totalBytes: 0,
       numPeers: 0,
+      numSeeds: 0,
       onSuccess,
       onFail,
       projectMeta,
@@ -150,11 +151,13 @@ class TorrentService {
       );
       jobData.torrent = torrentInstance;
 
-      // Track only verified, non-destroyed peer wires once metadata is available
+      // Track only verified, non-destroyed peer wires once metadata and bytes are available
       if (torrentInstance && typeof torrentInstance.on === 'function') {
         torrentInstance.on('wire', () => {
-          if (torrentInstance.metadata) {
-            jobData.numPeers = torrentInstance.wires ? torrentInstance.wires.filter(w => !w.destroyed && !w.peerChoking).length : 0;
+          if (torrentInstance.metadata && torrentInstance.downloaded > 0) {
+            const unchoked = torrentInstance.wires ? torrentInstance.wires.filter(w => !w.destroyed && !w.peerChoking).length : 0;
+            jobData.numPeers = torrentInstance.wires ? torrentInstance.wires.filter(w => !w.destroyed).length : 0;
+            jobData.numSeeds = unchoked;
           }
         });
       }
@@ -172,22 +175,23 @@ class TorrentService {
   emitTelemetryUpdate(jobData) {
     const { projectId, videoFile, torrent } = jobData;
     const hasMetadata = Boolean(torrent?.metadata);
-    const activeWires = (hasMetadata && torrent?.wires)
-      ? torrent.wires.filter(w => !w.destroyed && !w.peerChoking).length
-      : 0;
 
-    if (!torrent || jobData.status === 'fetching_metadata') {
+    if (!torrent || jobData.status === 'fetching_metadata' || !hasMetadata) {
       if (!jobData.zeroSeedsStartTime) {
         jobData.zeroSeedsStartTime = Date.now();
       }
+      jobData.progress = 0;
+      jobData.numPeers = 0;
+      jobData.numSeeds = 0;
+      jobData.downloadSpeed = 0;
       socketService.emitProgress(projectId, {
         stage: 'torrent_connecting',
         progress: 0,
         downloadSpeed: '0.00',
         downloadedMb: '0.0',
         totalMb: '...',
-        numPeers: activeWires,
-        numSeeds: activeWires,
+        numPeers: 0,
+        numSeeds: 0,
         eta: '--',
         message: 'Waiting for peers...',
         status: 'fetching_metadata',
@@ -195,13 +199,19 @@ class TorrentService {
       return;
     }
 
-    const numPeers = torrent.wires ? torrent.wires.filter(w => !w.destroyed).length : 0;
-    const activeSeeds = torrent.wires ? torrent.wires.filter(w => !w.destroyed && !w.peerChoking).length : 0;
+    const downloaded = torrent.downloaded || 0;
+    const speedBytes = torrent.downloadSpeed || 0;
+    const unchokedWires = torrent.wires ? torrent.wires.filter(w => !w.destroyed && !w.peerChoking).length : 0;
+    const rawWires = torrent.wires ? torrent.wires.filter(w => !w.destroyed).length : 0;
+    const hasActiveTransfer = downloaded > 0 || unchokedWires > 0 || speedBytes > 0;
+    const numPeers = hasActiveTransfer ? rawWires : 0;
+    const activeSeeds = hasActiveTransfer ? unchokedWires : 0;
     jobData.numPeers = numPeers;
+    jobData.numSeeds = activeSeeds;
 
     // Track zero-seeds stall watchdog (reset only when bytes actually transfer or active unchoked seed exists)
     const now = Date.now();
-    if (activeSeeds === 0 && (torrent.downloadSpeed || 0) === 0) {
+    if (activeSeeds === 0 && speedBytes === 0) {
       if (!jobData.zeroSeedsStartTime) {
         jobData.zeroSeedsStartTime = now;
       }
@@ -209,7 +219,6 @@ class TorrentService {
       jobData.zeroSeedsStartTime = null;
     }
 
-    const downloaded = torrent.downloaded || 0;
     const total = videoFile ? videoFile.length : (torrent.length || 0);
 
     // Precise completion check: either video file reached length, or overall progress completed
@@ -220,13 +229,12 @@ class TorrentService {
 
     const rawPct = total > 0 ? Math.round((downloaded / total) * 100) : 0;
     const pct = isVideoDone ? 100 : (total > 0 ? Math.min(99, Math.max(jobData.progress || 0, rawPct)) : 0);
-    const speedBytes = torrent.downloadSpeed || 0;
     const speedMb = (speedBytes / (1024 * 1024)).toFixed(2);
     const downloadedMb = (downloaded / (1024 * 1024)).toFixed(1);
     const totalMb = total > 0 ? (total / (1024 * 1024)).toFixed(1) : '...';
 
     const etaFormatted = isVideoDone ? '0m 0s' : formatEta(torrent.timeRemaining);
-    const numSeeds = total > 0 ? (torrent.wires ? torrent.wires.filter(w => !w.peerChoking).length : 0) : 0;
+    const numSeeds = activeSeeds;
 
     jobData.progress = pct;
     jobData.downloadedBytes = downloaded;
@@ -546,21 +554,30 @@ class TorrentService {
    */
   cancelJob(projectId) {
     const job = this.activeJobs.get(projectId);
-    if (!job) return false;
+    const hadCached = this.completedJobsCache.has(projectId);
+    const fallbackDir = path.join(TORRENTS_BASE_DIR, projectId);
+    const hadDir = fs.existsSync(fallbackDir);
+
+    if (!job && !hadCached && !hadDir) return false;
 
     console.log(`🛑 [TorrentService] Cancelling torrent for project ${projectId} on user request.`);
-    if (job.telemetryInterval) {
+    if (job?.telemetryInterval) {
       clearInterval(job.telemetryInterval);
       job.telemetryInterval = null;
     }
 
-    if (job.torrent) {
+    if (job?.torrent) {
       try {
         job.torrent.destroy({ destroyStore: true }, () => {});
       } catch (e) {}
     }
 
     this.cleanupJob(projectId, true);
+    if (hadDir) {
+      try {
+        fs.rmSync(fallbackDir, { recursive: true, force: true });
+      } catch (e) {}
+    }
     return true;
   }
 
@@ -584,7 +601,31 @@ class TorrentService {
     }
 
     const torrent = job.torrent;
-    const numPeers = torrent?.numPeers || job.numPeers || 0;
+    const hasMetadata = Boolean(torrent?.metadata);
+
+    if (!torrent || job.status === 'fetching_metadata' || !hasMetadata) {
+      return {
+        projectId: job.projectId,
+        status: 'fetching_metadata',
+        progress: 0,
+        downloadSpeed: '0.00',
+        downloadedMb: '0.0',
+        totalMb: '...',
+        numPeers: 0,
+        numSeeds: 0,
+        eta: '--',
+        videoFileName: '',
+        projectName: job.projectMeta?.projectName || '',
+        mediaTitle: job.projectMeta?.mediaTitle || '',
+        projectType: job.projectMeta?.projectType || 'episode',
+        userId: job.userId || 'usr_guest',
+        createdAt: job.createdAt || now,
+        message: 'Waiting for peers...',
+      };
+    }
+
+    const numPeers = job.numPeers || 0;
+    const numSeeds = job.numSeeds || 0;
     const downloaded = torrent?.downloaded || job.downloadedBytes || 0;
     const total = job.videoFile ? job.videoFile.length : (torrent?.length || job.totalBytes || 0);
     const speedBytes = torrent?.downloadSpeed || job.downloadSpeed || 0;
@@ -610,7 +651,7 @@ class TorrentService {
       downloadedMb,
       totalMb,
       numPeers,
-      numSeeds: numPeers,
+      numSeeds,
       eta: isVideoDone ? '0m 0s' : formatEta(torrent?.timeRemaining),
       videoFileName: job.videoFile?.name || '',
       projectName: job.projectMeta?.projectName || '',

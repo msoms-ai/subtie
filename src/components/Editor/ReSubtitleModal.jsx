@@ -177,7 +177,7 @@ export default function ReSubtitleModal({ isOpen, onClose, project, videoDuratio
             <button
               type="button"
               onClick={handleRechunkOnly}
-              disabled={isProcessing || isRechunking}
+              disabled={isProcessing || isRechunking || selectedChunks.length === 0}
               className="flex items-center space-x-1.5 rtl:space-x-reverse px-4 py-2.5 rounded-xl bg-gradient-to-r from-purple-600 to-indigo-600 text-white font-black text-xs hover:scale-105 transition shadow-md shrink-0 disabled:opacity-50"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${isRechunking ? 'animate-spin' : ''}`} />

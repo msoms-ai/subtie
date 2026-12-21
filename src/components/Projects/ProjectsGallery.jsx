@@ -97,6 +97,13 @@ export default function ProjectsGallery({
   const [orderedEpisodes, setOrderedEpisodes] = useState([]);
   const [draggedIndex, setDraggedIndex] = useState(null);
   const [dragOverIndex, setDragOverIndex] = useState(null);
+  const [showScrollTop, setShowScrollTop] = useState(false);
+
+  useEffect(() => {
+    const onScroll = () => setShowScrollTop(window.scrollY > 320);
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
   const [isSavingOrder, setIsSavingOrder] = useState(false);
 
   // Title Editing State (Inline & Modal)
@@ -571,7 +578,7 @@ export default function ProjectsGallery({
   };
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 space-y-8">
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 pb-20 space-y-8">
       
       {/* Toast Notification */}
       {toastMsg && (
@@ -596,9 +603,9 @@ export default function ProjectsGallery({
           </p>
         </div>
 
-        <div className="flex items-center space-x-3 rtl:space-x-reverse w-full md:w-auto">
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 w-full md:w-auto">
           {/* Search Input */}
-          <div className="relative flex-1 md:w-72">
+          <div className="relative flex-1 min-w-0 md:w-72">
             <Search className={`w-4 h-4 text-slate-400 absolute top-1/2 -translate-y-1/2 ${isAr ? 'right-3' : 'left-3'}`} />
             <input
               type="text"
@@ -624,8 +631,8 @@ export default function ProjectsGallery({
       </div>
 
       {/* SORTING & FILTER TABS BAR */}
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 w-full" dir={isAr ? 'rtl' : 'ltr'}>
-        <div className="flex items-center space-x-2 rtl:space-x-reverse overflow-x-auto pb-2">
+      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 w-full min-w-0" dir={isAr ? 'rtl' : 'ltr'}>
+        <div className="flex flex-wrap items-center gap-2 w-full min-w-0 pb-1">
           <span className="text-xs font-black text-purple-300 theme-light:text-purple-950 flex items-center space-x-1 rtl:space-x-reverse shrink-0 px-2">
             <Filter className="w-3.5 h-3.5 text-pink-400 theme-light:text-purple-700" />
             <span>{isAr ? 'التصفية حسب الفئة:' : 'Filter by Category:'}</span>
@@ -1733,13 +1740,17 @@ export default function ProjectsGallery({
       )}
 
       {/* Scroll to Top */}
-      <button
-        onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
-        className="fixed bottom-6 right-6 z-40 p-3 rounded-full bg-indigo-600 text-white shadow-xl hover:bg-indigo-500 transition hover:-translate-y-1"
-        title="Scroll to Top"
-      >
-        <ArrowLeft className="w-6 h-6 rotate-90" />
-      </button>
+      {showScrollTop && (
+        <button
+          type="button"
+          onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+          className="fixed bottom-4 right-4 rtl:right-auto rtl:left-4 z-30 p-2.5 rounded-full bg-indigo-600/90 text-white shadow-lg hover:bg-indigo-500 transition hover:-translate-y-0.5 backdrop-blur-sm"
+          title={isAr ? 'الصعود لأعلى' : 'Scroll to Top'}
+          aria-label="Scroll to top"
+        >
+          <ArrowLeft className="w-5 h-5 rotate-90" />
+        </button>
+      )}
     </div>
   );
 }
